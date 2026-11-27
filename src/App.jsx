@@ -1,656 +1,119 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-const STYLES = `
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Urbanist:wght@200;300;400;500&display=swap');
+const asset = (file) => `${import.meta.env.BASE_URL}${file}`;
 
-:root {
-  --paper: #f4f3ed;
-  --card: #fbfaf6;
-  --line: #e2ded5;
-  --ink: #111113;
-  --muted: #64646e;
-  --faint: #a3a29b;
-  --accent: #c04832;
-  --accent-soft: rgba(192, 72, 50, 0.14);
-  --night: #0e0e10;
-  --night-line: rgba(248, 247, 242, 0.1);
-  --night-text: #f8f7f2;
-  --night-muted: #9a9aa3;
-  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-  --sans: Urbanist, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --ease: cubic-bezier(0.16, 1, 0.3, 1);
-}
+const COLOR = {
+  ink: '#1b1530',
+  light: '#f1eff8',
+  muted: '#a7a2c2',
+  control: '#8b80d9',
+  perturbed: '#e04a7f',
+};
 
-html { scroll-behavior: smooth; scroll-padding-top: 96px; }
-body { margin: 0; background: var(--paper); }
+const SPEAR_RESULTS = [
+  { dataset: 'ComboSciPlex', perturbation: 'Drug combinations, A549', prior: 0.8289, priorModel: 'scDFM', value: 0.8962 },
+  { dataset: 'Norman single holdout', perturbation: 'CRISPRa, K562', prior: 0.6957, priorModel: 'scDFM', value: 0.8119 },
+  { dataset: 'Norman double holdout', perturbation: 'CRISPRa, K562', prior: 0.5676, priorModel: 'scDFM', value: 0.7651 },
+  { dataset: 'Norman additive', perturbation: 'CRISPRa, unseen combinations', prior: 0.5705, priorModel: 'scDFM', value: 0.8665 },
+  { dataset: 'Parse-PBMC', perturbation: 'Cytokines, human PBMC', prior: 0.6071, priorModel: 'STATE', value: 0.6777 }
+];
 
-:where(.site) a { color: inherit; text-decoration: none; }
-:where(.site) button { font: inherit; color: inherit; }
-:where(.site) :is(p, h1, h2, figure) { margin: 0; }
-.site *, .site *::before, .site *::after { box-sizing: border-box; }
-.site :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.site {
-  min-height: 100vh;
-  background: var(--paper);
-  color: var(--ink);
-  font-family: var(--sans);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  overflow-x: clip;
-}
-.wrap { max-width: 1240px; margin: 0 auto; padding-left: 40px; padding-right: 40px; }
-
-/* reveal */
-.reveal { opacity: 0; transform: translateY(18px); transition: opacity 0.9s var(--ease), transform 0.9s var(--ease); }
-.reveal.in { opacity: 1; transform: none; }
-
-/* buttons */
-.pill {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  border: none;
-  border-radius: 999px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 0.2s, color 0.2s, transform 0.25s var(--ease);
-}
-.pill:active { transform: scale(0.97); }
-.pill-dark { background: var(--ink); color: #faf9f5; padding: 10px 20px; }
-.pill-dark:hover { background: var(--accent); }
-.pill-light { background: var(--night-text); color: var(--ink); padding: 16px 32px; letter-spacing: 0.14em; }
-.pill-light:hover { background: var(--accent); color: #fff; }
-
-/* nav */
-.nav { position: sticky; top: 0; z-index: 40; padding: 14px 24px; }
-.nav-inner {
-  position: relative;
-  isolation: isolate;
-  max-width: 1180px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 8px 8px 8px 22px;
-  border-radius: 999px;
-  box-shadow: 0 1px 2px rgba(17, 17, 19, 0.06), 0 14px 34px -14px rgba(17, 17, 19, 0.3);
-}
-.nav-inner::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  padding: 1px;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0) 35%, rgba(255, 255, 255, 0) 65%, rgba(255, 255, 255, 0.7));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-}
-.nav-inner::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.18));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    inset 0 -1px 0 rgba(17, 17, 19, 0.06),
-    inset 0 0 18px 2px rgba(255, 255, 255, 0.3);
-}
-.brand, .nav-links { position: relative; z-index: 2; }
-.lens {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: rgba(244, 243, 237, 0.72);
-  -webkit-backdrop-filter: blur(16px) saturate(1.6);
-  backdrop-filter: blur(16px) saturate(1.6);
-}
-.lens[data-refract='true'] {
-  background: none;
-  backdrop-filter: blur(6px) url(#refraction-filter) saturate(1.6);
-}
-.lens-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
-.brand { display: inline-flex; align-items: center; font-size: 17px; font-weight: 500; letter-spacing: -0.01em; transition: color 0.3s; }
-.brand::before {
-  content: '';
-  width: 10px;
-  height: 10px;
-  margin-right: 10px;
-  border-radius: 50%;
-  background: conic-gradient(from 200deg, var(--accent), #e08a5c, var(--ink), var(--accent));
-}
-.nav-links { display: flex; align-items: center; gap: 4px; }
-.nav-link {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-  padding: 9px 14px;
-  border-radius: 999px;
-  transition: color 0.2s, background 0.2s;
-}
-.nav-link:hover { color: var(--ink); background: rgba(255, 255, 255, 0.55); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 3px rgba(17, 17, 19, 0.08); }
-.nav-inner[data-tone='dark']::after {
-  background: linear-gradient(180deg, rgba(14, 14, 16, 0.5), rgba(14, 14, 16, 0.34));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.3),
-    inset 0 0 18px 2px rgba(255, 255, 255, 0.05);
-}
-.nav-inner[data-tone='dark'] .brand { color: var(--night-text); }
-.nav-inner[data-tone='dark'] .nav-link { color: var(--night-muted); }
-.nav-inner[data-tone='dark'] .nav-link:hover { color: var(--night-text); background: rgba(255, 255, 255, 0.12); box-shadow: none; }
-.nav-inner[data-tone='dark'] .pill-dark { background: var(--night-text); color: var(--ink); }
-.nav-inner[data-tone='dark'] .pill-dark:hover { background: var(--accent); color: #fff; }
-/* hero */
-.hero { position: relative; isolation: isolate; overflow: hidden; }
-.hero::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background-image: radial-gradient(rgba(17, 17, 19, 0.14) 1px, transparent 1.2px);
-  background-size: 26px 26px;
-  -webkit-mask-image: radial-gradient(70% 70% at 25% 30%, #000 0%, transparent 75%);
-  mask-image: radial-gradient(70% 70% at 25% 30%, #000 0%, transparent 75%);
-}
-.hero-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  gap: 64px;
-  align-items: stretch;
-  padding-top: 72px;
-  padding-bottom: 88px;
-}
-.hero-left { display: flex; flex-direction: column; }
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  gap: 12px;
-  font-family: var(--mono);
-  font-size: 16px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--accent);
-  margin-bottom: 24px;
-}
-.eyebrow::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.hero h1 {
-  font-size: clamp(2.4rem, 5.2vw, 4.4rem);
-  font-weight: 200;
-  letter-spacing: -0.045em;
-  line-height: 1.04;
-  text-wrap: balance;
-  margin-bottom: 48px;
-}
-.hero h1 em {
-  font-style: normal;
-  font-weight: 300;
-  color: var(--accent);
-}
-.latest { margin-top: auto; max-width: 500px; }
-.latest-title {
-  font-family: var(--mono);
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--accent);
-  margin-bottom: 12px;
-}
-.latest-list { display: flex; flex-direction: column; gap: 8px; }
-.latest-link {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 20px;
-  padding: 14px 18px;
-  font-size: 0.98rem;
-  font-weight: 300;
-  background: rgba(251, 250, 246, 0.7);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  transition: transform 0.35s var(--ease), border-color 0.2s, background 0.2s;
-}
-.latest-link:hover { transform: translateX(6px); border-color: var(--accent); background: #fff; }
-.latest-arrow { color: var(--faint); transition: color 0.2s, transform 0.35s var(--ease); }
-.latest-link:hover .latest-arrow { color: var(--accent); transform: translate(2px, -2px); }
-.hero-right { display: flex; flex-direction: column; gap: 32px; }
-.video-frame {
-  border-radius: 22px;
-  overflow: hidden;
-  background: var(--ink);
-  border: 1px solid var(--line);
-  box-shadow: 0 30px 60px -22px rgba(17, 17, 19, 0.3), 0 10px 24px -12px rgba(17, 17, 19, 0.18);
-}
-.video-frame video { display: block; width: 100%; height: auto; object-fit: cover; }
-.hero-copy { margin-top: auto; font-size: 1.2rem; font-weight: 300; line-height: 1.7; color: var(--muted); }
-
-/* model */
-.model { position: relative; isolation: isolate; overflow: hidden; background: var(--night); color: var(--night-text); }
-.model-head { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding-top: 72px; margin-bottom: 48px; }
-.model-title, .model-name {
-  font-family: var(--mono);
-  font-size: 18px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-.model-title { color: var(--night-text); }
-.model-name { color: var(--accent); }
-
-.diagram {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 96px minmax(0, 0.8fr) 96px minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
-  row-gap: 14px;
-  align-items: center;
-  padding-bottom: 80px;
-}
-.col-title {
-  font-family: var(--mono);
-  font-size: 14px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--night-text);
-}
-.col-body { display: flex; flex-direction: column; gap: 14px; align-self: stretch; }
-.col-body > .glass:last-child { flex: 1; }
-.glass {
-  background: linear-gradient(180deg, rgba(248, 247, 242, 0.06), rgba(248, 247, 242, 0.025));
-  border: 1px solid var(--night-line);
-  border-radius: 18px;
-  padding: 22px 24px;
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-}
-.glass-label {
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--night-muted);
-  margin-bottom: 18px;
-}
-.glass-label.accent { color: var(--accent); }
-.modalities { display: flex; flex-direction: column; gap: 16px; }
-.modality { display: flex; align-items: center; gap: 14px; }
-.modality svg { flex: none; }
-.modality-name { font-size: 0.9rem; font-weight: 500; color: var(--night-text); }
-.modality-note { font-family: var(--mono); font-size: 10px; color: var(--night-muted); margin-top: 2px; }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chip {
-  font-size: 0.84rem;
-  padding: 7px 15px;
-  border: 1px solid rgba(248, 247, 242, 0.28);
-  border-radius: 999px;
-  color: var(--night-text);
-  background: rgba(248, 247, 242, 0.04);
-}
-.link { display: flex; flex-direction: column; align-items: center; justify-content: space-around; align-self: stretch; padding: 0 8px; }
-.link-item { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.link-label { font-family: var(--mono); font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent); }
-.arrow-v { display: none; }
-.flow { stroke: #c04832; stroke-width: 1.3; }
-.core {
-  align-self: center;
-  background: linear-gradient(180deg, rgba(248, 247, 242, 0.08), rgba(248, 247, 242, 0.03));
-  border: 1px solid var(--night-line);
-  border-radius: 22px;
-  padding: 28px 24px;
-}
-.core-name { font-size: 1.02rem; font-weight: 500; color: var(--accent); text-align: center; }
-.core-note {
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--night-text);
-  text-align: center;
-  margin: 6px 0 22px;
-}
-.core svg { display: block; width: 100%; height: auto; max-width: 300px; margin: 0 auto; }
-.net-rows path { fill: none; stroke: #c04832; stroke-width: 1.1; opacity: 0.35; }
-.net-cross path { fill: none; stroke: #9a9aa3; stroke-width: 0.9; opacity: 0.6; }
-.node { transform-box: fill-box; transform-origin: center; animation: pulse 3s ease-in-out infinite; }
-.node-in { fill: #f8f7f2; }
-.node-out { fill: #c04832; }
-
-/* sections */
-.section { padding: 96px 0; border-top: 1px solid var(--line); }
-.section-title { font-size: clamp(1.7rem, 3vw, 2.5rem); font-weight: 200; letter-spacing: -0.03em; line-height: 1.1; margin-bottom: 40px; }
-
-/* products */
-.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.tiles > .reveal { display: flex; }
-.tiles > .reveal > .tile { flex: 1; }
-.tile {
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 200px;
-  padding: 26px 26px 24px;
-  text-align: left;
-  font-family: var(--sans);
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 20px;
-}
-.tile > * { position: relative; }
-.tile-live {
-  cursor: pointer;
-  transition: transform 0.4s var(--ease), border-color 0.25s, box-shadow 0.4s var(--ease);
-}
-.tile-live::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  transition: opacity 0.3s;
-  background: radial-gradient(340px circle at var(--mx, 50%) var(--my, 50%), rgba(192, 72, 50, 0.12), transparent 60%);
-}
-.tile-live:hover { transform: translateY(-4px); border-color: rgba(192, 72, 50, 0.45); box-shadow: 0 24px 48px -24px rgba(17, 17, 19, 0.28); }
-.tile-live:hover::before { opacity: 1; }
-.tile-index { font-family: var(--mono); font-size: 12px; font-weight: 500; letter-spacing: 0.12em; color: var(--accent); }
-.tile-title { font-size: 1.15rem; font-weight: 500; letter-spacing: -0.01em; color: var(--ink); }
-.tile-summary { font-size: 0.86rem; font-weight: 300; line-height: 1.7; color: var(--muted); }
-.tile-arrow { margin-top: auto; font-size: 1rem; color: var(--accent); transition: transform 0.35s var(--ease); }
-.tile-live:hover .tile-arrow { transform: translateX(6px); }
-.tile-idle { background: transparent; border-style: dashed; }
-.tile-idle .tile-index { color: var(--faint); }
-.tile-idle .tile-title { color: var(--muted); }
-.tile-idle .tile-summary { color: var(--faint); }
-
-/* papers */
-.paper-list { border-top: 1px solid var(--line); }
-.paper {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr) 24px;
-  gap: 24px;
-  align-items: start;
-  padding: 24px 16px;
-  border-bottom: 1px solid var(--line);
-  transition: background 0.25s;
-}
-.paper:hover { background: var(--card); }
-.paper-venue { font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); padding-top: 3px; }
-.paper-title { display: block; font-size: 0.98rem; font-weight: 400; line-height: 1.5; color: var(--ink); }
-.paper-authors { display: block; font-size: 0.78rem; font-weight: 300; color: var(--faint); margin-top: 5px; }
-.paper-arrow { color: var(--accent); text-align: right; padding-top: 3px; transition: transform 0.35s var(--ease); }
-.paper:hover .paper-arrow { transform: translate(3px, -3px); }
-
-/* cta and footer */
-.cta { position: relative; isolation: isolate; overflow: hidden; background: var(--night); border-top: 1px solid var(--night-line); }
-.cta-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 48px; align-items: end; padding-top: 88px; padding-bottom: 88px; }
-.cta-kicker { font-family: var(--mono); font-size: 14px; font-weight: 500; letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent); margin-bottom: 16px; }
-.cta h2 { font-size: clamp(1.7rem, 3vw, 2.6rem); font-weight: 200; letter-spacing: -0.03em; line-height: 1.12; color: var(--night-text); max-width: 26ch; }
-.footer { background: var(--night); border-top: 1px solid #26262a; }
-.footer-row { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding-top: 24px; padding-bottom: 24px; }
-.footer-row span { font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #64646e; }
-
-/* dialogs */
-.overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  background: rgba(14, 14, 16, 0.42);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  animation: fade 0.25s ease both;
-}
-.overlay-sheet { display: flex; justify-content: flex-end; }
-.overlay-modal { z-index: 90; display: flex; align-items: center; justify-content: center; padding: 20px; }
-.icon-button {
-  width: 36px;
-  height: 36px;
-  display: grid;
-  place-items: center;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  cursor: pointer;
-  font-size: 1.3rem;
-  line-height: 1;
-  color: var(--muted);
-  transition: background 0.2s, color 0.2s;
-}
-.icon-button:hover { background: rgba(17, 17, 19, 0.07); color: var(--ink); }
-.sheet {
-  width: min(880px, 100%);
-  height: 100%;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  background: var(--paper);
-  border-left: 1px solid var(--line);
-  animation: slide 0.4s var(--ease) both;
-}
-.sheet-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 30px 14px 34px;
-  background: rgba(244, 243, 237, 0.86);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--line);
-}
-.sheet-head span { font-family: var(--mono); font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--faint); }
-.sheet-body { padding: 40px 34px 64px; }
-.sheet-product { font-family: var(--mono); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); margin-bottom: 12px; }
-.sheet-title { font-size: 2.2rem; font-weight: 200; letter-spacing: -0.03em; line-height: 1.14; margin-bottom: 14px; }
-.sheet-desc { font-size: 0.96rem; font-weight: 300; line-height: 1.8; color: var(--muted); margin-bottom: 16px; }
-.sheet-link {
-  display: inline-flex;
-  gap: 8px;
-  align-items: center;
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--accent);
-  padding-bottom: 2px;
-  margin-bottom: 36px;
-  border-bottom: 1px solid transparent;
-  transition: border-color 0.2s;
-}
-.sheet-link:hover { border-color: var(--accent); }
-.figures { display: flex; flex-direction: column; gap: 36px; }
-.figure-frame { border: 1px solid var(--line); border-radius: 14px; background: #fdfdfa; overflow: hidden; }
-.figure-frame img { display: block; width: 100%; height: auto; }
-.figure figcaption { font-size: 0.84rem; font-weight: 300; line-height: 1.75; color: var(--muted); margin-top: 12px; }
-
-.modal {
-  position: relative;
-  width: 100%;
-  max-width: 560px;
-  max-height: calc(100vh - 40px);
-  overflow-y: auto;
-  padding: 40px 40px 36px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 22px;
-  box-shadow: 0 40px 100px -20px rgba(14, 14, 16, 0.38);
-  animation: pop 0.32s var(--ease) both;
-}
-.modal .icon-button { position: absolute; top: 14px; right: 14px; }
-.modal h2 { font-size: 1.8rem; font-weight: 200; letter-spacing: -0.025em; margin-bottom: 4px; }
-.modal-sub { font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); margin-bottom: 30px; }
-.form { display: flex; flex-direction: column; gap: 16px; }
-.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.field { display: flex; flex-direction: column; gap: 7px; }
-.field span { font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
-.field input, .field textarea {
-  width: 100%;
-  padding: 12px 14px;
-  font-family: var(--sans);
-  font-weight: 300;
-  font-size: 0.95rem;
-  color: var(--ink);
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  transition: border-color 0.2s, box-shadow 0.2s;
-}
-.field input:focus, .field textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
-.field textarea { resize: vertical; min-height: 110px; }
-.submit {
-  margin-top: 6px;
-  padding: 15px;
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--night-text);
-  background: var(--ink);
-  border: none;
-  border-radius: 10px;
-  cursor: pointer;
-  transition: background 0.2s;
-}
-.submit:hover:not(:disabled) { background: var(--accent); }
-.submit:disabled { opacity: 0.7; cursor: progress; }
-.form-error { font-size: 0.84rem; font-weight: 300; color: var(--accent); text-align: center; }
-.trap { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
-
-/* keyframes */
-@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes slide { from { transform: translateX(32px); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes pop { from { transform: translateY(14px) scale(0.98); opacity: 0; } to { transform: none; opacity: 1; } }
-
-@keyframes pulse { 0%, 100% { transform: scale(1); opacity: 0.85; } 50% { transform: scale(1.4); opacity: 1; } }
-
-/* diagram placement, desktop */
-@media (min-width: 1001px) {
-  .c-in-title { grid-column: 1; grid-row: 1; }
-  .c-in { grid-column: 1; grid-row: 2; }
-  .c-link-a { grid-column: 2; grid-row: 2; }
-  .c-core { grid-column: 3; grid-row: 2; }
-  .c-link-b { grid-column: 4; grid-row: 2; }
-  .c-out-title { grid-column: 5; grid-row: 1; text-align: right; }
-  .c-out { grid-column: 5; grid-row: 2; }
-}
-
-@media (max-width: 1000px) {
-  .hero-grid { grid-template-columns: 1fr; gap: 40px; }
-  .latest { margin-top: 8px; }
-  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .diagram { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; row-gap: 20px; }
-  .link { flex-direction: row; justify-content: center; gap: 56px; padding: 0; }
-  .arrow-h { display: none; }
-  .arrow-v { display: block; }
-  .core { max-width: 420px; width: 100%; justify-self: center; }
-}
-
-@media (max-width: 640px) {
-  .wrap { padding-left: 20px; padding-right: 20px; }
-  .nav { padding: 10px 12px; }
-  .nav-inner { padding-left: 16px; gap: 8px; }
-  .nav-link { padding: 8px 8px; font-size: 10px; }
-  .tiles { grid-template-columns: 1fr; }
-  .paper { grid-template-columns: minmax(0, 1fr) 20px; gap: 8px 16px; }
-  .paper-venue { grid-column: 1 / -1; }
-  .cta-grid { grid-template-columns: 1fr; align-items: start; gap: 32px; }
-  .form-row { grid-template-columns: 1fr; }
-  .modal { padding: 34px 22px 26px; }
-  .sheet-head { padding: 12px 18px 12px 20px; }
-  .sheet-body { padding: 28px 20px 48px; }
-  .footer-row { flex-direction: column; align-items: flex-start; }
-  .model-head { flex-direction: column; gap: 8px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  .reveal { opacity: 1; transform: none; transition: none; }
-  .site *, .site *::before, .site *::after { animation: none !important; transition-duration: 0.01ms !important; }
-}
-`;
+const SPEAR_LEADS = SPEAR_RESULTS.filter((row) => row.value > row.prior).length;
+const SPEAR_BEST = SPEAR_RESULTS.reduce((best, row) => (row.value - row.prior > best.value - best.prior ? row : best));
 
 const PRODUCTS = {
+  spear: {
+    product: 'SPEAR',
+    capability: 'Predict',
+    title: 'Single-cell perturbation',
+    description: 'SPEAR gives genes positions from their co-expression graph and lets those positions move as a perturbation rewires the cell, inside a flow matching model of whole cell populations.',
+    venue: 'NeurIPS 2026',
+    url: 'https://openreview.net/forum?id=VsHXKYG0Sq',
+    code: 'https://github.com/shouryaverma/SPEAR',
+    cover: 'spear_title.png',
+    highlights: [
+      { name: 'Spectral encoding', text: 'Genes are placed by the eigenvectors of the co-expression graph.' },
+      { name: 'Adaptive repositioning', text: 'Positions shift at every layer in response to the perturbation.' },
+      { name: 'Flow matching', text: 'Control populations flow to perturbed ones, sampled with RK4 and guidance.' }
+    ],
+    results: SPEAR_RESULTS,
+    figures: [
+      { slot: 'spear_title.png', caption: 'A knockout rewires gene positions; SPEAR flows control cells to perturbed states.' },
+      { slot: 'spear_main.png', caption: 'Spectral and adaptive positions combine into one rotary angle at every attention layer.' }
+    ]
+  },
   pertflow: {
     product: 'PertFlow',
-    title: 'Multi-Modal Perturbation',
-    summary: 'Predicting multi-modal molecular perturbations.',
-    description: 'A framework for predicting joint perturbed transcriptome and morphology states from an initial cell state and a drug.',
-    url: 'https://www.biorxiv.org/content/10.64898/2026.02.02.703193v1',
+    capability: 'Predict',
+    title: 'Multi-modal perturbation',
+    description: 'Predicts how a drug changes both the transcriptome and the morphology of a cell.',
+    venue: 'ISMB 2026',
+    url: 'https://www.biorxiv.org/content/10.64898/2026.02.02.703189v3',
+    cover: 'pertflow_main.png',
     figures: [
-      { slot: 'pertflow_main.png', caption: 'Mapping from control RNA-seq and image to treatment RNA-seq and image with drug conditioning. Generated treatment images are compared against real treatment images with drug name and concentration.' },
-      { slot: 'pertflow_arch.png', caption: 'RNA-seq and image pass through their respective encoders, then a shared encoder conditioned by the drug encoder; output heads decode perturbed transcriptome and morphology.' },
-      { slot: 'pertflow_results.png', caption: 'Generated vs. real treatment for Aortic Smooth Muscle, A549, and Dermal Fibroblast cells.' }
+      { slot: 'pertflow_main.png', caption: 'Control RNA-seq and image in, predicted treated RNA-seq and image out.' },
+      { slot: 'pertflow_arch.png', caption: 'Modality encoders feed a shared encoder conditioned on the drug.' },
+      { slot: 'pertflow_results.png', caption: 'Generated vs. real treated cells across three cell types.' }
     ]
   },
   pert2mol: {
     product: 'Pert2Mol',
-    title: 'Inverse Drug Design',
-    summary: 'Multi-modal generative modeling of molecules.',
-    description: 'A framework for multi-modal phenotype-to-structure generation — from an observed cellular response back to the molecule that caused it.',
-    url: 'https://www.biorxiv.org/content/10.64898/2026.02.02.703189v2',
+    capability: 'Design',
+    title: 'Inverse drug design',
+    description: 'Works backwards from an observed cellular response to the molecule that caused it.',
+    venue: 'ISMB 2026',
+    url: 'https://www.biorxiv.org/content/10.64898/2026.02.02.703193v1',
+    cover: 'pert2mol_main.png',
     figures: [
-      { slot: 'pert2mol_main.png', caption: 'Transcriptomic and morphological features are extracted by their respective encoders; a transformer generates the SMILES string of the drug that caused the perturbation.' },
-      { slot: 'pert2mol_mols.png', caption: 'Accurate SMILES generation across drugs with different mechanisms of action, benchmarked against a diffusion baseline and RNA-only / image-only variants.' }
-    ]
-  },
-  annotate: {
-    product: 'AnnotateAnyCell',
-    title: 'Digital Pathology',
-    summary: 'Cell-level annotation and analysis framework.',
-    description: 'An open-source framework for cell-level annotation and analysis in digital pathology.',
-    url: 'https://www.biorxiv.org/content/10.1101/2025.11.02.686114v3',
-    figures: [
-      { slot: 'annotate_arch.png', caption: 'The complete pipeline, from image pre-processing to the output interface.' },
-      { slot: 'annotate_main.png', caption: 'Visualizing and interacting with histopathology samples at cellular resolution; navigate image and embedding space to explore regions of interest and label cells.' },
-      { slot: 'annotate_output.png', caption: 'Annotated outputs give labeled cell-level classes and analysis for direct download, surfacing tissue composition and cellular relationships.' }
+      { slot: 'pert2mol_main.png', caption: 'Expression and morphology features drive a transformer that writes the drug as SMILES.' },
+      { slot: 'pert2mol_mols.png', caption: 'Generated molecules across mechanisms of action, against diffusion and single-modality baselines.' }
     ]
   },
   geneflow: {
     product: 'GeneFlow',
-    title: 'Cellular Translation',
-    summary: 'Translating modalities for cross-domain insights.',
-    description: 'A framework mapping transcriptomics onto paired cellular H&E images via rectified flow.',
+    capability: 'Translate',
+    title: 'Expression to histology',
+    description: 'Translates single-cell gene expression into matching H&E cell images with rectified flow.',
+    venue: 'NeurIPS 2025',
     url: 'https://arxiv.org/abs/2511.00119',
+    cover: 'geneflow_main.png',
     figures: [
-      { slot: 'geneflow_main.png', caption: 'Generating realistic cellular morphology features from transcriptomic data, visualizing spatially resolved intercellular interactions from expression profiles.' },
-      { slot: 'geneflow_arch.png', caption: 'Architecture for mapping transcriptomes to histology images; rectified flow dynamics consistently outperform alternatives.' },
-      { slot: 'geneflow_diagnosis.png', caption: 'Diagnostic features — pleomorphic nuclei, keratinizing squamous epithelium, collagenous stroma — enabling consistent interpretation relative to ground truth.' }
+      { slot: 'geneflow_main.png', caption: 'Cell morphology generated from expression profiles.' },
+      { slot: 'geneflow_arch.png', caption: 'Transcriptome-to-image architecture built on rectified flow.' },
+      { slot: 'geneflow_diagnosis.png', caption: 'Generated images keep the diagnostic features seen in ground truth.' }
+    ]
+  },
+  annotate: {
+    product: 'AnnotateAnyCell',
+    capability: 'Annotate',
+    title: 'Digital pathology',
+    description: 'Open-source, cell-level annotation and analysis for whole-slide histology.',
+    venue: 'bioRxiv 2025',
+    url: 'https://www.biorxiv.org/content/10.1101/2025.11.02.686114v3',
+    cover: 'annotate_main.png',
+    figures: [
+      { slot: 'annotate_arch.png', caption: 'From image pre-processing to the annotation interface.' },
+      { slot: 'annotate_main.png', caption: 'Explore slides and embedding space at cellular resolution, and label cells.' },
+      { slot: 'annotate_output.png', caption: 'Exported cell labels and tissue-composition analysis.' }
     ]
   }
 };
 
-const DEVELOPMENT = [
-  { title: 'Single-Cell Perturbation', summary: 'Single-cell functional response to perturbations.' },
-  { title: '3D Medical Imaging', summary: 'Aligning tomographic medical volumes.' }
-];
+const PROGRAM_KEYS = Object.keys(PRODUCTS);
 
-const LATEST = [
-  { label: "GeneFlow — NeurIPS '25", url: 'https://arxiv.org/abs/2511.00119' },
-  { label: "PertFlow — ISMB '26", url: 'https://www.biorxiv.org/content/10.64898/2026.02.02.703193v1' },
-  { label: "Pert2Mol — ISMB '26", url: 'https://www.biorxiv.org/content/10.64898/2026.02.02.703189v1' }
+const LATEST = ['spear', 'pertflow', 'pert2mol', 'geneflow'];
+
+const DEVELOPMENT = [
+  { title: '3D medical imaging', summary: 'Aligning tomographic medical volumes.' }
 ];
 
 const PAPERS = [
+  {
+    venue: 'NeurIPS 2026',
+    title: 'Spectral Adaptive Repositioning for Flow-Based Single-Cell Perturbation Modeling',
+    authors: 'S Verma, M Wang, S Kadadi et al.',
+    url: 'https://openreview.net/forum?id=VsHXKYG0Sq'
+  },
   {
     venue: 'ISMB 2026',
     title: 'Joint Modeling of Transcriptomic and Morphological Phenotypes for Generative Molecular Design',
@@ -677,10 +140,16 @@ const PAPERS = [
   }
 ];
 
+const PRINCIPLES = [
+  { title: 'Every modality, one cell', text: 'Expression \& morphology learned jointly.' },
+  { title: 'Populations, not averages', text: 'Full distribution of responses, not a mean shift.' },
+  { title: 'Runs in reverse', text: 'From a target cell state back to the molecule.' }
+];
+
 const MODALITIES = [
-  { kind: 'cell', name: 'cell images', note: 'cell morphology' },
-  { kind: 'expression', name: 'gene expression', note: 'expression profile' },
-  { kind: 'spatial', name: 'spatial transcriptomics', note: 'expression map' }
+  { kind: 'cell', name: 'Cell images', note: 'Morphology' },
+  { kind: 'expression', name: 'Gene expression', note: 'Expression profile' },
+  { kind: 'spatial', name: 'Spatial transcriptomics', note: 'Expression map' }
 ];
 
 const PERTURBATION_TYPES = ['Drug', 'Genetic', 'Cytokine'];
@@ -701,6 +170,11 @@ const DOT_ORIGINS = [[4, 4], [13, 4], [22, 4], [4, 13], [13, 13], [22, 13], [4, 
 const NET_ROWS = [12, 36, 60, 84];
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([tabindex="-1"]):not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const programFromHash = () => {
+  const match = window.location.hash.match(/^#research\/([\w-]+)$/);
+  return match && PRODUCTS[match[1]] ? match[1] : null;
+};
 
 function useDialog(onClose) {
   const panelRef = useRef(null);
@@ -747,49 +221,287 @@ function useDialog(onClose) {
   return panelRef;
 }
 
-function Reveal({ as: Tag = 'div', delay = 0, className = '', children }) {
-  const ref = useRef(null);
-  const [shown, setShown] = useState(false);
+/* ---------- flow field: control population flowing to perturbed states ---------- */
+
+const FLOW = {
+  surface: COLOR.ink,
+  label: 'rgba(167, 162, 194, 0.9)',
+  font: '500 13px "Hanken Grotesk", system-ui, sans-serif',
+  start: -0.7,
+  end: 1.7,
+  tail: 0.1,
+  tailSteps: 6,
+  steps: 24,
+  labelTop: 104
+};
+
+function flowRamp(alpha) {
+  return Array.from({ length: FLOW.steps }, (_, i) => {
+    const k = i / (FLOW.steps - 1);
+    const r = Math.round(139 + (224 - 139) * k);
+    const g = Math.round(128 + (74 - 128) * k);
+    const b = Math.round(217 + (127 - 217) * k);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  });
+}
+
+const FLOW_DOTS = flowRamp(0.9);
+const FLOW_TAILS = flowRamp(0.3);
+
+function gaussian() {
+  let u = 0;
+  let v = 0;
+  while (!u) u = Math.random();
+  while (!v) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function pickTarget(targets) {
+  let r = Math.random();
+  for (const target of targets) {
+    r -= target.weight;
+    if (r <= 0) return target;
+  }
+  return targets[targets.length - 1];
+}
+
+function smoothstep(t) {
+  const k = Math.min(Math.max(t, 0), 1);
+  return k * k * (3 - 2 * k);
+}
+
+function bezier(p, e, out) {
+  const u = 1 - e;
+  const a = u * u * u;
+  const b = 3 * u * u * e;
+  const c = 3 * u * e * e;
+  const d = e * e * e;
+  out.x = a * p.x0 + b * p.x1 + c * p.x2 + d * p.x3;
+  out.y = a * p.y0 + b * p.y1 + c * p.y2 + d * p.y3;
+  return out;
+}
+
+function flowLayout(width, height) {
+  const band = height < 420;
+  const source = band
+    ? { x: width * 0.16, y: height * 0.5, sx: width * 0.035, sy: height * 0.1 }
+    : { x: width * 0.64, y: height * 0.5, sx: width * 0.026, sy: height * 0.07 };
+  const targets = band
+    ? [
+        { x: width * 0.8, y: height * 0.26, sx: width * 0.025, sy: height * 0.06, bend: -0.22 * height, weight: 0.4 },
+        { x: width * 0.86, y: height * 0.55, sx: width * 0.022, sy: height * 0.055, bend: -0.04 * height, weight: 0.35 },
+        { x: width * 0.74, y: height * 0.8, sx: width * 0.02, sy: height * 0.045, bend: 0.14 * height, weight: 0.25 }
+      ]
+    : [
+        { x: width * 0.87, y: height * 0.3, sx: width * 0.018, sy: height * 0.045, bend: -0.12 * height, weight: 0.4 },
+        { x: width * 0.91, y: height * 0.55, sx: width * 0.016, sy: height * 0.04, bend: -0.02 * height, weight: 0.35 },
+        { x: width * 0.82, y: height * 0.76, sx: width * 0.016, sy: height * 0.035, bend: 0.09 * height, weight: 0.25 }
+      ];
+  const top = band ? 14 : FLOW.labelTop;
+  return {
+    source,
+    targets,
+    jitter: height * (band ? 0.04 : 0.025),
+    labels: [
+      { text: 'Control', x: source.x, y: Math.min(source.y + source.sy * 2.6 + 16, height - 12) },
+      { text: 'Perturbed', x: targets[0].x, y: Math.max(targets[0].y - targets[0].sy * 2.6 - 16, top) }
+    ]
+  };
+}
+
+function FlowField() {
+  const canvasRef = useRef(null);
 
   useEffect(() => {
-    const node = ref.current;
-    if (!node) return undefined;
-    if (!('IntersectionObserver' in window)) {
-      setShown(true);
-      return undefined;
-    }
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) {
-        setShown(true);
-        observer.disconnect();
+    const canvas = canvasRef.current;
+    const context = canvas.getContext('2d');
+    if (!context) return undefined;
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    let width = 0;
+    let height = 0;
+    let layout = null;
+    let particles = [];
+    let frame = 0;
+    let last = 0;
+    let onScreen = true;
+    const buckets = Array.from({ length: FLOW.steps }, () => []);
+    const point = { x: 0, y: 0 };
+
+    const spawn = (particle, t) => {
+      const target = pickTarget(layout.targets);
+      const x0 = layout.source.x + gaussian() * layout.source.sx;
+      const y0 = layout.source.y + gaussian() * layout.source.sy;
+      const x3 = target.x + gaussian() * target.sx;
+      const y3 = target.y + gaussian() * target.sy;
+      const reach = (x3 - x0) * 0.38;
+      particle.x0 = x0;
+      particle.y0 = y0;
+      particle.x1 = x0 + reach;
+      particle.y1 = y0 + target.bend + gaussian() * layout.jitter;
+      particle.x2 = x3 - reach;
+      particle.y2 = y3 + target.bend * 0.5 + gaussian() * layout.jitter;
+      particle.x3 = x3;
+      particle.y3 = y3;
+      particle.speed = 1 / (5 + Math.random() * 3);
+      particle.radius = 0.9 + Math.random() * 0.9;
+      particle.t = t;
+      return particle;
+    };
+
+    const draw = (dt) => {
+      context.fillStyle = FLOW.surface;
+      context.fillRect(0, 0, width, height);
+      context.lineWidth = 1;
+      context.lineCap = 'round';
+      context.lineJoin = 'round';
+
+      buckets.forEach((group) => { group.length = 0; });
+      for (const p of particles) {
+        p.t += p.speed * dt;
+        if (p.t > FLOW.end) spawn(p, FLOW.start);
+        buckets[Math.round(smoothstep(p.t) * (FLOW.steps - 1))].push(p);
       }
-    }, { threshold: 0.12 });
-    observer.observe(node);
-    return () => observer.disconnect();
+
+      for (let b = 0; b < FLOW.steps; b += 1) {
+        const group = buckets[b];
+        if (!group.length) continue;
+
+        context.beginPath();
+        for (const p of group) {
+          if (p.t <= 0 || p.t - FLOW.tail >= 1) continue;
+          for (let s = 0; s <= FLOW.tailSteps; s += 1) {
+            bezier(p, smoothstep(p.t - (FLOW.tail * s) / FLOW.tailSteps), point);
+            if (s === 0) context.moveTo(point.x, point.y);
+            else context.lineTo(point.x, point.y);
+          }
+        }
+        context.strokeStyle = FLOW_TAILS[b];
+        context.stroke();
+
+        context.beginPath();
+        for (const p of group) {
+          bezier(p, smoothstep(p.t), point);
+          context.moveTo(point.x + p.radius, point.y);
+          context.arc(point.x, point.y, p.radius, 0, Math.PI * 2);
+        }
+        context.fillStyle = FLOW_DOTS[b];
+        context.fill();
+      }
+
+      context.font = FLOW.font;
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      context.fillStyle = FLOW.label;
+      layout.labels.forEach((label) => context.fillText(label.text, label.x, label.y));
+    };
+
+    const resize = () => {
+      const nextWidth = canvas.clientWidth;
+      const nextHeight = canvas.clientHeight;
+      if (!nextWidth || !nextHeight || (nextWidth === width && nextHeight === height)) return;
+      width = nextWidth;
+      height = nextHeight;
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      layout = flowLayout(width, height);
+      const count = Math.round(Math.min(Math.max((width * height) / 1700, 220), 850));
+      particles = Array.from({ length: count }, () => spawn({}, FLOW.start + Math.random() * (FLOW.end - FLOW.start)));
+      draw(0);
+    };
+
+    const tick = (now) => {
+      frame = requestAnimationFrame(tick);
+      const dt = last ? Math.min((now - last) / 1000, 0.05) : 0;
+      last = now;
+      draw(dt);
+    };
+
+    const start = () => {
+      if (reduceMotion || frame || !onScreen || document.hidden || !layout) return;
+      last = 0;
+      frame = requestAnimationFrame(tick);
+    };
+
+    const stop = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+    };
+
+    resize();
+    start();
+
+    const sizeObserver = new ResizeObserver(() => {
+      resize();
+      start();
+    });
+    sizeObserver.observe(canvas);
+
+    const viewObserver = new IntersectionObserver(([entry]) => {
+      onScreen = entry.isIntersecting;
+      if (onScreen) start();
+      else stop();
+    });
+    viewObserver.observe(canvas);
+
+    const onVisibility = () => (document.hidden ? stop() : start());
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      stop();
+      sizeObserver.disconnect();
+      viewObserver.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
+  return <canvas ref={canvasRef} className="flow-field" aria-hidden="true" />;
+}
+
+/* ---------- icons ---------- */
+
+function BrandMark() {
   return (
-    <Tag ref={ref} className={`reveal ${shown ? 'in' : ''} ${className}`} style={{ transitionDelay: `${delay}ms` }}>
-      {children}
-    </Tag>
+    <svg className="brand-mark" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+      <circle cx="11" cy="11" r="9.6" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="13.2" cy="12.4" r="3.6" fill={COLOR.perturbed} />
+    </svg>
   );
 }
 
-const trackPointer = (e) => {
-  const box = e.currentTarget.getBoundingClientRect();
-  e.currentTarget.style.setProperty('--mx', `${e.clientX - box.left}px`);
-  e.currentTarget.style.setProperty('--my', `${e.clientY - box.top}px`);
-};
+function ExternalIcon() {
+  return (
+    <svg className="icon" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+      <path d="M3.5 2.5h6v6M9.5 2.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+      <path d="M2 2l10 10M12 2L2 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function NewTab() {
+  return <span className="sr-only"> (opens in a new tab)</span>;
+}
+
+/* ---------- model diagram ---------- */
 
 function ModalityIcon({ kind, side }) {
-  const color = side === 'input' ? '#f8f7f2' : '#c04832';
+  const color = side === 'input' ? COLOR.control : COLOR.perturbed;
 
   if (kind === 'cell') {
     const shifted = side === 'output';
     return (
       <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
-        <circle cx="13" cy="13" r="10.5" fill="none" stroke="rgba(248,247,242,0.85)" strokeWidth="1.2" />
-        <circle cx={shifted ? 15 : 13} cy={shifted ? 14.6 : 13} r="3.4" fill={shifted ? '#c04832' : '#9a9aa3'} />
+        <circle cx="13" cy="13" r="10.5" fill="none" stroke={COLOR.light} strokeOpacity="0.85" strokeWidth="1.2" />
+        <circle cx={shifted ? 15 : 13} cy={shifted ? 14.6 : 13} r="3.4" fill={color} />
       </svg>
     );
   }
@@ -821,17 +533,17 @@ function ModalityIcon({ kind, side }) {
 
 function ModalityList({ side }) {
   return (
-    <div className="modalities">
+    <ul className="modalities">
       {MODALITIES.map((item) => (
-        <div key={item.kind} className="modality">
+        <li key={item.kind} className="modality">
           <ModalityIcon kind={item.kind} side={side} />
-          <div>
-            <p className="modality-name">{item.name}</p>
-            <p className="modality-note">{item.note}</p>
-          </div>
-        </div>
+          <span>
+            <span className="modality-name">{item.name}</span>
+            <span className="modality-note">{item.note}</span>
+          </span>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }
 
@@ -839,14 +551,14 @@ function Arrow() {
   return (
     <>
       <svg className="arrow-h" width="72" height="10" viewBox="0 0 72 10" aria-hidden="true">
-        <circle cx="2.6" cy="5" r="2.6" fill="#c04832" />
-        <line className="flow" x1="6" y1="5" x2="62" y2="5" />
-        <path d="M60,1.6 L67,5 L60,8.4" fill="#c04832" />
+        <circle cx="2.6" cy="5" r="2.6" fill={COLOR.perturbed} />
+        <line className="arrow-line" x1="6" y1="5" x2="62" y2="5" />
+        <path d="M60,1.6 L67,5 L60,8.4" fill={COLOR.perturbed} />
       </svg>
       <svg className="arrow-v" width="10" height="44" viewBox="0 0 10 44" aria-hidden="true">
-        <circle cx="5" cy="2.6" r="2.6" fill="#c04832" />
-        <line className="flow" x1="5" y1="6" x2="5" y2="34" />
-        <path d="M1.6,32 L5,39 L8.4,32" fill="#c04832" />
+        <circle cx="5" cy="2.6" r="2.6" fill={COLOR.perturbed} />
+        <line className="arrow-line" x1="5" y1="6" x2="5" y2="34" />
+        <path d="M1.6,32 L5,39 L8.4,32" fill={COLOR.perturbed} />
       </svg>
     </>
   );
@@ -869,7 +581,7 @@ function CoreCard() {
   return (
     <div className="core c-core">
       <p className="core-name">VirSCell-1</p>
-      <p className="core-note">Virtual Cell World Model</p>
+      <p className="core-note">Virtual cell world model</p>
       <svg viewBox="0 0 140 96" aria-hidden="true">
         <g className="net-rows">
           {NET_ROWS.map((y) => (
@@ -882,11 +594,11 @@ function CoreCard() {
           <path d="M22,36 L118,60" />
           <path d="M22,60 L118,36" />
         </g>
-        {NET_ROWS.map((y, i) => (
-          <circle key={`in-${y}`} className="node node-in" cx="22" cy={y} r="3" style={{ animationDelay: `${i * 0.35}s` }} />
+        {NET_ROWS.map((y) => (
+          <circle key={`in-${y}`} cx="22" cy={y} r="3" fill={COLOR.control} />
         ))}
-        {NET_ROWS.map((y, i) => (
-          <circle key={`out-${y}`} className="node node-out" cx="118" cy={y} r="3" style={{ animationDelay: `${1.1 + i * 0.35}s` }} />
+        {NET_ROWS.map((y) => (
+          <circle key={`out-${y}`} cx="118" cy={y} r="3" fill={COLOR.perturbed} />
         ))}
       </svg>
     </div>
@@ -895,7 +607,7 @@ function CoreCard() {
 
 function ModelDiagram() {
   return (
-    <Reveal className="diagram">
+    <div className="diagram">
       <p className="col-title c-in-title">Inputs</p>
       <div className="col-body c-in">
         <div className="glass">
@@ -903,12 +615,12 @@ function ModelDiagram() {
           <ModalityList side="input" />
         </div>
         <div className="glass">
-          <p className="glass-label">Perturbation type</p>
-          <div className="chips">
+          <p className="glass-label">Perturbation</p>
+          <ul className="chips">
             {PERTURBATION_TYPES.map((type) => (
-              <span key={type} className="chip">{type}</span>
+              <li key={type} className="chip">{type}</li>
             ))}
-          </div>
+          </ul>
         </div>
       </div>
 
@@ -919,62 +631,197 @@ function ModelDiagram() {
       <p className="col-title c-out-title">Outputs</p>
       <div className="col-body c-out">
         <div className="glass">
-          <p className="glass-label accent">Perturbed cell state</p>
+          <p className="glass-label glass-label-perturbed">Perturbed cell state</p>
           <ModalityList side="output" />
         </div>
         <div className="glass">
-          <p className="glass-label accent">Inverse drug design</p>
+          <p className="glass-label glass-label-perturbed">Inverse design</p>
           <div className="modality">
             <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
               <g transform="translate(13 13) rotate(-45)">
-                <rect x="-11" y="-5.5" width="22" height="11" rx="5.5" fill="none" stroke="#c04832" strokeWidth="1.4" />
-                <path d="M0,-5.5 L-5.5,-5.5 A5.5,5.5 0 0,0 -5.5,5.5 L0,5.5 Z" fill="#c04832" />
+                <rect x="-11" y="-5.5" width="22" height="11" rx="5.5" fill="none" stroke={COLOR.perturbed} strokeWidth="1.4" />
+                <path d="M0,-5.5 L-5.5,-5.5 A5.5,5.5 0 0,0 -5.5,5.5 L0,5.5 Z" fill={COLOR.perturbed} />
               </g>
             </svg>
-            <div>
-              <p className="modality-name">candidate drug</p>
-              <p className="modality-note">perturbation toward target</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </Reveal>
-  );
-}
-
-function DetailSheet({ detail, onClose }) {
-  const panelRef = useDialog(onClose);
-
-  return (
-    <div
-      className="overlay overlay-sheet"
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <div className="sheet" ref={panelRef} role="dialog" aria-modal="true" aria-label={detail.product}>
-        <div className="sheet-head">
-          <span>Research</span>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Close">×</button>
-        </div>
-        <div className="sheet-body">
-          <p className="sheet-product">{detail.product}</p>
-          <h2 className="sheet-title">{detail.title}</h2>
-          <p className="sheet-desc">{detail.description}</p>
-          <a className="sheet-link" href={detail.url} target="_blank" rel="noopener noreferrer">Read the paper ↗</a>
-          <div className="figures">
-            {detail.figures.map((fig) => (
-              <figure key={fig.slot} className="figure">
-                <div className="figure-frame">
-                  <img src={`${import.meta.env.BASE_URL}${fig.slot}`} alt={`${detail.product} figure`} loading="lazy" />
-                </div>
-                <figcaption>{fig.caption}</figcaption>
-              </figure>
-            ))}
+            <span>
+              <span className="modality-name">Candidate molecule</span>
+              <span className="modality-note">Perturbation toward a target state</span>
+            </span>
           </div>
         </div>
       </div>
     </div>
   );
 }
+
+/* ---------- results ---------- */
+
+function ResultsTable({ rows }) {
+  return (
+    <figure className="results">
+      <table className="results-table">
+        <caption className="sr-only">
+          Spearman correlation between predicted and measured log fold change on differentially expressed genes, SPEAR against the best prior method on each benchmark.
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Benchmark</th>
+            <th scope="col">Spearman correlation, DE genes</th>
+            <th scope="col" className="results-gain">Gain</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.dataset}>
+              <th scope="row">
+                <span className="results-name">{row.dataset}</span>
+                <span className="results-note">{row.perturbation}</span>
+              </th>
+              <td className="results-bars">
+                <span className="bars">
+                  <span className="bar-row" title={`${row.priorModel}: ${row.prior.toFixed(4)}`}>
+                    <span className="bar-track">
+                      <span className="bar bar-prior" style={{ width: `${row.prior * 100}%` }} />
+                    </span>
+                    <span className="bar-value">
+                      {row.prior.toFixed(4)} <span className="bar-model">{row.priorModel}</span>
+                    </span>
+                  </span>
+                  <span className="bar-row" title={`SPEAR: ${row.value.toFixed(4)}`}>
+                    <span className="bar-track">
+                      <span className="bar bar-ours" style={{ width: `${row.value * 100}%` }} />
+                    </span>
+                    <span className="bar-value">
+                      {row.value.toFixed(4)} <span className="bar-model">SPEAR</span>
+                    </span>
+                  </span>
+                </span>
+              </td>
+              <td className="results-gain">+{(row.value - row.prior).toFixed(3)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <figcaption className="results-legend">
+        <span><span className="swatch swatch-prior" />Best prior method</span>
+        <span><span className="swatch swatch-ours" />SPEAR</span>
+        <span className="results-scale">Scale 0 to 1</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+/* ---------- research programs ---------- */
+
+function ProgramCard({ id, program, featured, onOpen }) {
+  return (
+    <button
+      type="button"
+      className={`program${featured ? ' program-featured' : ''}`}
+      onClick={() => onOpen(id)}
+    >
+      <span className="program-figure">
+        <img src={asset(program.cover)} alt="" loading="lazy" />
+      </span>
+      <span className="program-body">
+        <span className="program-capability">{program.capability}</span>
+        <span className="program-name">{program.product}</span>
+        <span className="program-title">{program.title}</span>
+        <span className="program-foot">
+          <span>{program.venue}</span>
+          <span className="program-open">View program</span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function ProgramSheet({ programKey, onClose, onNavigate }) {
+  const panelRef = useDialog(onClose);
+  const program = PRODUCTS[programKey];
+  const nextKey = PROGRAM_KEYS[(PROGRAM_KEYS.indexOf(programKey) + 1) % PROGRAM_KEYS.length];
+  const next = PRODUCTS[nextKey];
+
+  useEffect(() => {
+    if (panelRef.current) panelRef.current.scrollTop = 0;
+  }, [programKey, panelRef]);
+
+  return (
+    <div
+      className="overlay overlay-sheet"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div className="sheet" ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+        <div className="sheet-head">
+          <span>Research program</span>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="Close" data-autofocus>
+            <CloseIcon />
+          </button>
+        </div>
+        <div className="sheet-body">
+          <p className="sheet-capability">{program.capability}</p>
+          <h2 id="sheet-title" className="sheet-name">{program.product}</h2>
+          <p className="sheet-subtitle">{program.title}</p>
+          <p className="sheet-desc">{program.description}</p>
+          <div className="sheet-links">
+            <a className="button button-solid" href={program.url} target="_blank" rel="noopener noreferrer">
+              Read the paper<ExternalIcon /><NewTab />
+            </a>
+            {program.code && (
+              <a className="button button-quiet" href={program.code} target="_blank" rel="noopener noreferrer">
+                View code<ExternalIcon /><NewTab />
+              </a>
+            )}
+            <span className="sheet-venue">{program.venue}</span>
+          </div>
+
+          {program.highlights && (
+            <section className="sheet-section">
+              <h3>How it works</h3>
+              <dl className="highlights">
+                {program.highlights.map((item) => (
+                  <div key={item.name} className="highlight">
+                    <dt>{item.name}</dt>
+                    <dd>{item.text}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
+
+          {program.results && (
+            <section className="sheet-section">
+              <h3>Results</h3>
+              <ResultsTable rows={program.results} />
+            </section>
+          )}
+
+          <section className="sheet-section">
+            {/* <h3>Figures</h3> */}
+            <div className="figures">
+              {program.figures.map((fig) => (
+                <figure key={fig.slot} className="figure">
+                  <div className="figure-frame">
+                    <img src={asset(fig.slot)} alt={`${program.product} figure`} loading="lazy" />
+                  </div>
+                  <figcaption>{fig.caption}</figcaption>
+                </figure>
+              ))}
+            </div>
+          </section>
+
+          <button type="button" className="sheet-next" onClick={() => onNavigate(nextKey)}>
+            <span className="sheet-next-label">Next program</span>
+            <span className="sheet-next-name">{next.product}</span>
+            <span className="sheet-next-title">{next.title}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- contact ---------- */
 
 function ContactModal({ onClose }) {
   const [status, setStatus] = useState('');
@@ -1011,46 +858,53 @@ function ContactModal({ onClose }) {
       });
       if (!res.ok) throw new Error('send failed');
       setStatus('success');
-      timer.current = setTimeout(onClose, 1600);
+      timer.current = setTimeout(onClose, 1800);
     } catch {
       setStatus('error');
     }
   };
 
-  const submitLabel = status === 'sending' ? 'Sending…' : status === 'success' ? 'Sent' : 'Send message';
+  const submitLabel = status === 'sending' ? 'Sending' : status === 'success' ? 'Message sent' : 'Send message';
 
   return (
     <div
       className="overlay overlay-modal"
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="modal" ref={panelRef} role="dialog" aria-modal="true" aria-label="Contact us">
-        <button type="button" className="icon-button" onClick={onClose} aria-label="Close">×</button>
-        <h2>Contact us</h2>
-        <p className="modal-sub">Demo · Collaboration · Chat</p>
+      <div className="modal" ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="contact-title">
+        <button type="button" className="icon-button modal-close" onClick={onClose} aria-label="Close">
+          <CloseIcon />
+        </button>
+        <h2 id="contact-title">Talk to us</h2>
+        <p className="modal-sub">Model access, partnerships or a conversation.</p>
         <form className="form" onSubmit={submit}>
           <div className="form-row">
             <label className="field">
-              <span>Name</span>
-              <input name="name" type="text" required data-autofocus />
+              <span className="field-label">Name</span>
+              <input name="name" type="text" autoComplete="name" required data-autofocus />
             </label>
             <label className="field">
-              <span>Affiliation</span>
-              <input name="affiliation" type="text" required />
+              <span className="field-label">Organization</span>
+              <input name="affiliation" type="text" autoComplete="organization" required />
             </label>
           </div>
           <label className="field">
-            <span>Email</span>
-            <input name="email" type="email" required />
+            <span className="field-label">Email</span>
+            <input name="email" type="email" autoComplete="email" required />
           </label>
           <label className="field">
-            <span>Message</span>
+            <span className="field-label">Message</span>
             <textarea name="message" rows="4" required></textarea>
           </label>
           <input className="trap" name="website" type="text" tabIndex={-1} autoComplete="off" aria-hidden="true" />
           <button className="submit" type="submit" disabled={status === 'sending' || status === 'success'}>{submitLabel}</button>
+          {status === 'success' && (
+            <p className="form-status" role="status">We will reply to the email address you entered.</p>
+          )}
           {status === 'error' && (
-            <p className="form-error" role="alert">Failed to send. Please try again.</p>
+            <p className="form-error" role="alert">
+              Your message was not sent. Check your connection and try again, or email verma198@purdue.edu.
+            </p>
           )}
         </form>
       </div>
@@ -1058,9 +912,11 @@ function ContactModal({ onClose }) {
   );
 }
 
+/* ---------- navigation ---------- */
+
 const LENS = { bezel: 24, maxDisplacement: 11 };
 const XLINK = 'http://www.w3.org/1999/xlink';
-const DARK_SECTIONS = '.model, .cta, .footer';
+const DARK_SECTIONS = '.dark';
 
 function buildDisplacementMap(width, height) {
   const { bezel, maxDisplacement } = LENS;
@@ -1186,146 +1042,283 @@ function Navbar({ onContact }) {
       </svg>
       <div className="nav-inner" ref={innerRef}>
         <div className="lens" ref={lensRef} aria-hidden="true" />
-        <a className="brand" href="#top">baiom labs</a>
-        <nav className="nav-links">
-          <a className="nav-link" href="#products">Products</a>
-          <a className="nav-link" href="#publications">Papers</a>
-          <button type="button" className="pill pill-dark" onClick={onContact}>Contact</button>
+        <a className="brand" href="#top">
+          <BrandMark />
+          <span>baiom labs</span>
+        </a>
+        <nav className="nav-links" aria-label="Primary">
+          <a className="nav-link nav-link-wide" href="#platform">Platform</a>
+          <a className="nav-link" href="#research">Research</a>
+          <a className="nav-link nav-link-wide" href="#publications">Publications</a>
+          <button type="button" className="button button-solid nav-cta" onClick={onContact}>Contact</button>
         </nav>
       </div>
     </header>
   );
 }
 
-export default function App({ showDevelopment = true }) {
-  const [detailKey, setDetailKey] = useState(null);
-  const [contactOpen, setContactOpen] = useState(false);
+/* ---------- page sections ---------- */
 
-  const detail = detailKey ? PRODUCTS[detailKey] : null;
-  const productEntries = Object.entries(PRODUCTS);
+function Hero({ onOpen, onContact }) {
+  return (
+    <section className="hero dark" id="top" aria-labelledby="hero-title">
+      <div className="hero-veil" aria-hidden="true" />
+      <div className="wrap hero-inner">
+        <div className="hero-copy">
+          <h1 id="hero-title" className="hero-title">Predicting how cells respond, before the experiment.</h1>
+          <p className="hero-lede">
+            World models of the cell that predict its response to any perturbation, and design the one you need.
+          </p>
+          <div className="hero-actions">
+            <a className="button button-solid" href="#platform">See the platform</a>
+            <button type="button" className="button button-quiet" onClick={onContact}>Talk to us</button>
+          </div>
+        </div>
+        <FlowField />
+        <div className="hero-latest">
+          <p className="hero-latest-label">Recent work</p>
+          <ul className="latest-list">
+            {LATEST.map((key) => {
+              const program = PRODUCTS[key];
+              return (
+                <li key={key}>
+                  <button type="button" className="latest-item" onClick={() => onOpen(key)}>
+                    <span className="latest-name">{program.product}</span>
+                    <span className="latest-meta">{program.venue}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Thesis() {
+  return (
+    <section className="band" aria-labelledby="thesis-title">
+      <div className="wrap">
+        <div className="thesis-grid">
+          <h2 id="thesis-title" className="thesis-statement">
+            Biologists perform one experiment at a time. We simulate the cell first, so every experiment counts.
+          </h2>
+          <div className="media-frame">
+            <video src={asset('video.mp4')} autoPlay loop muted playsInline aria-hidden="true" />
+          </div>
+        </div>
+        <div className="principles">
+          {PRINCIPLES.map((item) => (
+            <div key={item.title} className="principle">
+              <h3>{item.title}</h3>
+              <p>{item.text}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Platform() {
+  return (
+    <section id="platform" className="band dark" aria-labelledby="platform-title">
+      <div className="wrap">
+        <div className="section-head">
+          <h2 id="platform-title" className="section-title">VirSCell-1<br></br>a world model of the cell</h2>
+          <p className="section-intro">
+            Encode a cell, apply a perturbation, predict the outcome.<br></br>
+            Or run it in reverse to design one.
+          </p>
+        </div>
+        <ModelDiagram />
+      </div>
+    </section>
+  );
+}
+
+function Evidence() {
+  return (
+    <section id="evidence" className="band" aria-labelledby="evidence-title">
+      <div className="wrap">
+        <div className="section-head section-head-stacked">
+          <h2 id="evidence-title" className="section-title">State of the art on perturbation response</h2>
+          <p className="section-intro">
+            SPEAR (NeurIPS 2026) against the best prior method, measured on differentially expressed genes.
+          </p>
+        </div>
+        <div className="evidence-grid">
+          <dl className="facts">
+            <div className="fact">
+              <dt>Benchmarks led</dt>
+              <dd>{SPEAR_LEADS} of {SPEAR_RESULTS.length}</dd>
+            </div>
+            <div className="fact">
+              <dt>Largest gain, {SPEAR_BEST.dataset}</dt>
+              <dd>+{(SPEAR_BEST.value - SPEAR_BEST.prior).toFixed(3)}</dd>
+            </div>
+          </dl>
+          <ResultsTable rows={SPEAR_RESULTS} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Research({ onOpen, showDevelopment }) {
+  return (
+    <section id="research" className="band" aria-labelledby="research-title">
+      <div className="wrap">
+        <div className="section-head">
+          <h2 id="research-title" className="section-title">Research programs</h2>
+          <p className="section-intro">Each program adds a capability to the platform.</p>
+        </div>
+        <div className="programs">
+          {PROGRAM_KEYS.map((key, i) => (
+            <ProgramCard key={key} id={key} program={PRODUCTS[key]} featured={i === 0} onOpen={onOpen} />
+          ))}
+        </div>
+        {showDevelopment && DEVELOPMENT.length > 0 && (
+          <div className="pipeline">
+            <p className="pipeline-label">In development</p>
+            <ul className="pipeline-list">
+              {DEVELOPMENT.map((item) => (
+                <li key={item.title}>
+                  <span className="pipeline-title">{item.title}</span>
+                  <span className="pipeline-summary">{item.summary}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Publications() {
+  return (
+    <section id="publications" className="band" aria-labelledby="publications-title">
+      <div className="wrap">
+        <div className="section-head">
+          <h2 id="publications-title" className="section-title">Publications</h2>
+        </div>
+        <ul className="papers">
+          {PAPERS.map((paper) => (
+            <li key={paper.url}>
+              <a className="paper" href={paper.url} target="_blank" rel="noopener noreferrer">
+                <span className="paper-venue">{paper.venue}</span>
+                <span>
+                  <span className="paper-title">{paper.title}</span>
+                  <span className="paper-authors">{paper.authors}</span>
+                </span>
+                <span className="paper-icon"><ExternalIcon /></span>
+                <NewTab />
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+function Closing({ onContact }) {
+  return (
+    <section className="band dark cta" aria-labelledby="cta-title">
+      <div className="wrap cta-inner">
+        <div>
+          <h2 id="cta-title" className="cta-title">Build the virtual cell with us.</h2>
+          <p className="cta-text">Model access, research partnerships and collaborations.</p>
+        </div>
+        <button type="button" className="button button-solid button-large" onClick={onContact}>Talk to us</button>
+      </div>
+    </section>
+  );
+}
+
+function Footer({ onContact }) {
+  return (
+    <footer className="footer dark">
+      <div className="wrap footer-row">
+        <span className="footer-brand">
+          <BrandMark />
+          <span>baiom labs</span>
+        </span>
+        <nav className="footer-links" aria-label="Footer">
+          <a href="#platform">Platform</a>
+          <a href="#research">Research</a>
+          <a href="#publications">Publications</a>
+          <button type="button" onClick={onContact}>Contact</button>
+        </nav>
+        <span>&copy; 2026 baiom labs</span>
+      </div>
+    </footer>
+  );
+}
+
+export default function App({ showDevelopment = true }) {
+  const [programKey, setProgramKey] = useState(programFromHash);
+  const [contactOpen, setContactOpen] = useState(false);
+  const closingRef = useRef(false);
+
+  useEffect(() => {
+    const sync = () => {
+      closingRef.current = false;
+      setProgramKey(programFromHash());
+    };
+    window.addEventListener('popstate', sync);
+    window.addEventListener('hashchange', sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener('hashchange', sync);
+    };
+  }, []);
+
+  const openProgram = useCallback((key) => {
+    window.history.pushState({ program: key, pushed: true }, '', `#research/${key}`);
+    setProgramKey(key);
+  }, []);
+
+  const switchProgram = useCallback((key) => {
+    const pushed = Boolean(window.history.state && window.history.state.pushed);
+    window.history.replaceState({ program: key, pushed }, '', `#research/${key}`);
+    setProgramKey(key);
+  }, []);
+
+  const closeProgram = useCallback(() => {
+    if (closingRef.current) return;
+    if (window.history.state && window.history.state.pushed) {
+      closingRef.current = true;
+      window.history.back();
+      return;
+    }
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    setProgramKey(null);
+  }, []);
+
+  const openContact = useCallback(() => setContactOpen(true), []);
+  const closeContact = useCallback(() => setContactOpen(false), []);
 
   return (
-    <>
-      <style>{STYLES}</style>
-      <div className="site" id="top">
+    <div className="site">
+      <Navbar onContact={openContact} />
+      <main>
+        <Hero onOpen={openProgram} onContact={openContact} />
+        <Thesis />
+        <Platform />
+        <Evidence />
+        <Research onOpen={openProgram} showDevelopment={showDevelopment} />
+        <Publications />
+        <Closing onContact={openContact} />
+      </main>
+      <Footer onContact={openContact} />
 
-        <Navbar onContact={() => setContactOpen(true)} />
-
-        <section className="hero">
-          <div className="wrap hero-grid">
-            <div className="hero-left">
-              <Reveal as="p" className="eyebrow">Virtual cell world models</Reveal>
-              <Reveal as="h1" delay={80}>
-                Predicting cell response, <em>before the experiment.</em>
-              </Reveal>
-              <Reveal className="latest" delay={200}>
-                <p className="latest-title">Latest work</p>
-                <div className="latest-list">
-                  {LATEST.map((item) => (
-                    <a key={item.label} className="latest-link" href={item.url} target="_blank" rel="noopener noreferrer">
-                      <span>{item.label}</span>
-                      <span className="latest-arrow">↗</span>
-                    </a>
-                  ))}
-                </div>
-              </Reveal>
-            </div>
-
-            <Reveal className="hero-right" delay={140}>
-              <div className="video-frame">
-                <video src={`${import.meta.env.BASE_URL}video.mp4`} autoPlay loop muted playsInline />
-              </div>
-              <p className="hero-copy">
-                We develop models on cellular & molecular data to learn the patterns governing perturbation response.
-              </p>
-            </Reveal>
-          </div>
-        </section>
-
-        <section className="model">
-          <div className="wrap">
-            <div className="model-head">
-              <p className="model-title">The model</p>
-              <p className="model-name">VirSCell-1</p>
-            </div>
-            <ModelDiagram />
-          </div>
-        </section>
-
-        <section id="products" className="section">
-          <div className="wrap">
-            <Reveal as="h2" className="section-title">Biological applications</Reveal>
-            <div className="tiles">
-              {productEntries.map(([key, item], i) => (
-                <Reveal key={key} delay={i * 70}>
-                  <button
-                    type="button"
-                    className="tile tile-live"
-                    onClick={() => setDetailKey(key)}
-                    onMouseMove={trackPointer}
-                  >
-                    <span className="tile-index">{String(i + 1).padStart(2, '0')} / {item.product}</span>
-                    <span className="tile-title">{item.title}</span>
-                    <span className="tile-summary">{item.summary}</span>
-                    <span className="tile-arrow">→</span>
-                  </button>
-                </Reveal>
-              ))}
-              {showDevelopment && DEVELOPMENT.map((item, i) => (
-                <Reveal key={item.title} delay={(productEntries.length + i) * 70}>
-                  <div className="tile tile-idle">
-                    <span className="tile-index">{String(productEntries.length + i + 1).padStart(2, '0')} / In development</span>
-                    <span className="tile-title">{item.title}</span>
-                    <span className="tile-summary">{item.summary}</span>
-                  </div>
-                </Reveal>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <section id="publications" className="section">
-          <div className="wrap">
-            <Reveal as="h2" className="section-title">Recent papers</Reveal>
-            <div className="paper-list">
-              {PAPERS.map((paper, i) => (
-                <Reveal key={paper.url} delay={i * 60}>
-                  <a className="paper" href={paper.url} target="_blank" rel="noopener noreferrer">
-                    <span className="paper-venue">{paper.venue}</span>
-                    <span>
-                      <span className="paper-title">{paper.title}</span>
-                      <span className="paper-authors">{paper.authors}</span>
-                    </span>
-                    <span className="paper-arrow">↗</span>
-                  </a>
-                </Reveal>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <section className="cta">
-          <div className="wrap cta-grid">
-            <Reveal>
-              <p className="cta-kicker">Get in touch</p>
-              <h2>Demo, collaboration, or a conversation about virtual cells.</h2>
-            </Reveal>
-            <Reveal delay={120}>
-              <button type="button" className="pill pill-light" onClick={() => setContactOpen(true)}>Contact us</button>
-            </Reveal>
-          </div>
-        </section>
-
-        <footer className="footer">
-          <div className="wrap footer-row">
-            <span>© 2026 baiom labs</span>
-            <span>Virtual cell world models</span>
-          </div>
-        </footer>
-
-        {detail && <DetailSheet key={detailKey} detail={detail} onClose={() => setDetailKey(null)} />}
-        {contactOpen && <ContactModal onClose={() => setContactOpen(false)} />}
-      </div>
-    </>
+      {programKey && (
+        <ProgramSheet programKey={programKey} onClose={closeProgram} onNavigate={switchProgram} />
+      )}
+      {contactOpen && <ContactModal onClose={closeContact} />}
+    </div>
   );
 }
