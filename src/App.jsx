@@ -6,8 +6,8 @@ const COLOR = {
   ink: '#1b1530',
   light: '#f1eff8',
   muted: '#a7a2c2',
-  control: '#8b80d9',
-  perturbed: '#e04a7f',
+  disease: '#8b80d9',
+  health: '#e04a7f',
 };
 
 const SPEAR_RESULTS = [
@@ -24,9 +24,9 @@ const SPEAR_BEST = SPEAR_RESULTS.reduce((best, row) => (row.value - row.prior > 
 const PRODUCTS = {
   spear: {
     product: 'SPEAR',
-    capability: 'Predict',
-    title: 'Single-cell perturbation',
-    description: 'SPEAR gives genes positions from their co-expression graph and lets those positions move as a perturbation rewires the cell, inside a flow matching model of whole cell populations.',
+    capability: 'Simulate',
+    title: 'Out-of-distribution response prediction',
+    description: 'Predicts how whole cell populations respond to perturbations never seen in training. Genes are placed on their co-expression graph, and those positions move as the perturbation rewires the cell.',
     venue: 'NeurIPS 2026',
     url: 'https://openreview.net/forum?id=VsHXKYG0Sq',
     code: 'https://github.com/shouryaverma/SPEAR',
@@ -34,24 +34,24 @@ const PRODUCTS = {
     highlights: [
       { name: 'Spectral encoding', text: 'Genes are placed by the eigenvectors of the co-expression graph.' },
       { name: 'Adaptive repositioning', text: 'Positions shift at every layer in response to the perturbation.' },
-      { name: 'Flow matching', text: 'Control populations flow to perturbed ones, sampled with RK4 and guidance.' }
+      { name: 'Flow matching', text: 'Source populations flow to target states, sampled with RK4 and guidance.' }
     ],
     results: SPEAR_RESULTS,
     figures: [
-      { slot: 'spear_title.png', caption: 'A knockout rewires gene positions; SPEAR flows control cells to perturbed states.' },
+      { slot: 'spear_title.png', caption: 'A knockout rewires gene positions; SPEAR flows cells from one state to another.' },
       { slot: 'spear_main.png', caption: 'Spectral and adaptive positions combine into one rotary angle at every attention layer.' }
     ]
   },
   pertflow: {
     product: 'PertFlow',
-    capability: 'Predict',
-    title: 'Multi-modal perturbation',
-    description: 'Predicts how a drug changes both the transcriptome and the morphology of a cell.',
+    capability: 'Simulate',
+    title: 'Whole-cell response',
+    description: 'Simulates how a drug changes both the transcriptome and the morphology of a cell, so the model sees the full response, not one readout.',
     venue: 'ISMB 2026',
     url: 'https://www.biorxiv.org/content/10.64898/2026.02.02.703189v3',
     cover: 'pertflow_main.png',
     figures: [
-      { slot: 'pertflow_main.png', caption: 'Control RNA-seq and image in, predicted treated RNA-seq and image out.' },
+      { slot: 'pertflow_main.png', caption: 'Untreated RNA-seq and image in, predicted treated RNA-seq and image out.' },
       { slot: 'pertflow_arch.png', caption: 'Modality encoders feed a shared encoder conditioned on the drug.' },
       { slot: 'pertflow_results.png', caption: 'Generated vs. real treated cells across three cell types.' }
     ]
@@ -60,7 +60,7 @@ const PRODUCTS = {
     product: 'Pert2Mol',
     capability: 'Design',
     title: 'Inverse drug design',
-    description: 'Works backwards from an observed cellular response to the molecule that caused it.',
+    description: 'Starts from the cellular response you want and generates the molecule that produces it.',
     venue: 'ISMB 2026',
     url: 'https://www.biorxiv.org/content/10.64898/2026.02.02.703193v1',
     cover: 'pert2mol_main.png',
@@ -73,7 +73,7 @@ const PRODUCTS = {
     product: 'GeneFlow',
     capability: 'Translate',
     title: 'Expression to histology',
-    description: 'Translates single-cell gene expression into matching H&E cell images with rectified flow.',
+    description: 'Renders single-cell gene expression as the H&E images pathologists read, linking molecular state to visible disease.',
     venue: 'NeurIPS 2025',
     url: 'https://arxiv.org/abs/2511.00119',
     cover: 'geneflow_main.png',
@@ -85,9 +85,9 @@ const PRODUCTS = {
   },
   annotate: {
     product: 'AnnotateAnyCell',
-    capability: 'Annotate',
-    title: 'Digital pathology',
-    description: 'Open-source, cell-level annotation and analysis for whole-slide histology.',
+    capability: 'Observe',
+    title: 'Reading disease in tissue',
+    description: 'Open-source, cell-level annotation of whole-slide histology, turning diseased tissue into labeled data for the model.',
     venue: 'bioRxiv 2025',
     url: 'https://www.biorxiv.org/content/10.1101/2025.11.02.686114v3',
     cover: 'annotate_main.png',
@@ -104,7 +104,7 @@ const PROGRAM_KEYS = Object.keys(PRODUCTS);
 const LATEST = ['spear', 'pertflow', 'pert2mol', 'geneflow'];
 
 const DEVELOPMENT = [
-  { title: '3D medical imaging', summary: 'Aligning tomographic medical volumes.' }
+  { title: '3D medical imaging', summary: 'Aligning tomographic volumes to carry the model from cells to organs.' }
 ];
 
 const PAPERS = [
@@ -141,9 +141,9 @@ const PAPERS = [
 ];
 
 const PRINCIPLES = [
-  { title: 'Every modality, one cell', text: 'Expression \& morphology learned jointly.' },
-  { title: 'Populations, not averages', text: 'Full distribution of responses, not a mean shift.' },
-  { title: 'Runs in reverse', text: 'From a target cell state back to the molecule.' }
+  { title: 'Outcome first', text: 'Define the healthy state. The model finds the intervention that reaches it.' },
+  { title: 'Out of distribution', text: 'Built for drugs, genes and combinations no experiment has tested.' },
+  { title: 'Closed loop', text: 'Simulate, design, test, learn. Every result sharpens the next cycle.' }
 ];
 
 const MODALITIES = [
@@ -152,14 +152,19 @@ const MODALITIES = [
   { kind: 'spatial', name: 'Spatial transcriptomics', note: 'Expression map' }
 ];
 
-const PERTURBATION_TYPES = ['Drug', 'Genetic', 'Cytokine'];
+const TARGETS = [
+  { kind: 'cell', name: 'Healthy reference', note: 'Matched cell type and tissue' },
+  { kind: 'expression', name: 'Target signature', note: 'Programs to restore' }
+];
+
+const INTERVENTION_TYPES = ['Drug', 'Genetic', 'Cytokine'];
 
 const ICON_OPACITY = {
-  input: {
+  disease: {
     expression: [0.8, 0.32, 0.6, 0.42, 0.72, 0.28],
     spatial: [0.85, 0.35, 0.65, 0.5, 0.9, 0.25, 0.6, 0.8, 0.45]
   },
-  output: {
+  health: {
     expression: [0.35, 0.8, 0.28, 0.72, 0.4, 0.62],
     spatial: [0.5, 0.85, 0.3, 0.9, 0.45, 0.7, 0.35, 0.6, 0.8]
   }
@@ -221,7 +226,7 @@ function useDialog(onClose) {
   return panelRef;
 }
 
-/* ---------- flow field: control population flowing to perturbed states ---------- */
+/* ---------- flow field: diseased population flowing to healthy states ---------- */
 
 const FLOW = {
   surface: COLOR.ink,
@@ -303,8 +308,8 @@ function flowLayout(width, height) {
     targets,
     jitter: height * (band ? 0.04 : 0.025),
     labels: [
-      { text: 'Control', x: source.x, y: Math.min(source.y + source.sy * 2.6 + 16, height - 12) },
-      { text: 'Perturbed', x: targets[0].x, y: Math.max(targets[0].y - targets[0].sy * 2.6 - 16, top) }
+      { text: 'Diseased State', x: source.x, y: Math.min(source.y + source.sy * 2.6 + 16, height - 12) },
+      { text: 'Healthy State', x: targets[0].x, y: Math.max(targets[0].y - targets[0].sy * 2.6 - 16, top) }
     ]
   };
 }
@@ -466,7 +471,7 @@ function BrandMark() {
   return (
     <svg className="brand-mark" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
       <circle cx="11" cy="11" r="9.6" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <circle cx="13.2" cy="12.4" r="3.6" fill={COLOR.perturbed} />
+      <circle cx="13.2" cy="12.4" r="3.6" fill={COLOR.health} />
     </svg>
   );
 }
@@ -487,17 +492,28 @@ function CloseIcon() {
   );
 }
 
+function MoleculeIcon() {
+  return (
+    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+      <g transform="translate(13 13) rotate(-45)">
+        <rect x="-11" y="-5.5" width="22" height="11" rx="5.5" fill="none" stroke={COLOR.health} strokeWidth="1.4" />
+        <path d="M0,-5.5 L-5.5,-5.5 A5.5,5.5 0 0,0 -5.5,5.5 L0,5.5 Z" fill={COLOR.health} />
+      </g>
+    </svg>
+  );
+}
+
 function NewTab() {
   return <span className="sr-only"> (opens in a new tab)</span>;
 }
 
-/* ---------- model diagram ---------- */
+/* ---------- world model diagram: diseased state to healthy state ---------- */
 
-function ModalityIcon({ kind, side }) {
-  const color = side === 'input' ? COLOR.control : COLOR.perturbed;
+function StateIcon({ kind, side }) {
+  const color = side === 'disease' ? COLOR.disease : COLOR.health;
 
   if (kind === 'cell') {
-    const shifted = side === 'output';
+    const shifted = side === 'health';
     return (
       <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
         <circle cx="13" cy="13" r="10.5" fill="none" stroke={COLOR.light} strokeOpacity="0.85" strokeWidth="1.2" />
@@ -531,12 +547,12 @@ function ModalityIcon({ kind, side }) {
   );
 }
 
-function ModalityList({ side }) {
+function StateList({ items, side }) {
   return (
     <ul className="modalities">
-      {MODALITIES.map((item) => (
+      {items.map((item) => (
         <li key={item.kind} className="modality">
-          <ModalityIcon kind={item.kind} side={side} />
+          <StateIcon kind={item.kind} side={side} />
           <span>
             <span className="modality-name">{item.name}</span>
             <span className="modality-note">{item.note}</span>
@@ -551,14 +567,14 @@ function Arrow() {
   return (
     <>
       <svg className="arrow-h" width="72" height="10" viewBox="0 0 72 10" aria-hidden="true">
-        <circle cx="2.6" cy="5" r="2.6" fill={COLOR.perturbed} />
+        <circle cx="2.6" cy="5" r="2.6" fill={COLOR.health} />
         <line className="arrow-line" x1="6" y1="5" x2="62" y2="5" />
-        <path d="M60,1.6 L67,5 L60,8.4" fill={COLOR.perturbed} />
+        <path d="M60,1.6 L67,5 L60,8.4" fill={COLOR.health} />
       </svg>
       <svg className="arrow-v" width="10" height="44" viewBox="0 0 10 44" aria-hidden="true">
-        <circle cx="5" cy="2.6" r="2.6" fill={COLOR.perturbed} />
+        <circle cx="5" cy="2.6" r="2.6" fill={COLOR.health} />
         <line className="arrow-line" x1="5" y1="6" x2="5" y2="34" />
-        <path d="M1.6,32 L5,39 L8.4,32" fill={COLOR.perturbed} />
+        <path d="M1.6,32 L5,39 L8.4,32" fill={COLOR.health} />
       </svg>
     </>
   );
@@ -581,7 +597,7 @@ function CoreCard() {
   return (
     <div className="core c-core">
       <p className="core-name">VirSCell-1</p>
-      <p className="core-note">Virtual cell world model</p>
+      <p className="core-note">World model of biology</p>
       <svg viewBox="0 0 140 96" aria-hidden="true">
         <g className="net-rows">
           {NET_ROWS.map((y) => (
@@ -595,10 +611,10 @@ function CoreCard() {
           <path d="M22,60 L118,36" />
         </g>
         {NET_ROWS.map((y) => (
-          <circle key={`in-${y}`} cx="22" cy={y} r="3" fill={COLOR.control} />
+          <circle key={`in-${y}`} cx="22" cy={y} r="3" fill={COLOR.disease} />
         ))}
         {NET_ROWS.map((y) => (
-          <circle key={`out-${y}`} cx="118" cy={y} r="3" fill={COLOR.perturbed} />
+          <circle key={`out-${y}`} cx="118" cy={y} r="3" fill={COLOR.health} />
         ))}
       </svg>
     </div>
@@ -611,43 +627,41 @@ function ModelDiagram() {
       <p className="col-title c-in-title">Inputs</p>
       <div className="col-body c-in">
         <div className="glass">
-          <p className="glass-label">Initial cell state</p>
-          <ModalityList side="input" />
+          <p className="glass-label">Diseased state</p>
+          <StateList items={MODALITIES} side="disease" />
         </div>
         <div className="glass">
-          <p className="glass-label">Perturbation</p>
-          <ul className="chips">
-            {PERTURBATION_TYPES.map((type) => (
-              <li key={type} className="chip">{type}</li>
-            ))}
-          </ul>
+          <p className="glass-label">Healthy target</p>
+          <StateList items={TARGETS} side="health" />
         </div>
       </div>
 
-      <StageLink className="c-link-a" labels={['Encode', 'Condition']} />
+      <StageLink className="c-link-a" labels={['Observe', 'Target']} />
       <CoreCard />
-      <StageLink className="c-link-b" labels={['Predict', 'Design']} />
+      <StageLink className="c-link-b" labels={['Design', 'Verify']} />
 
       <p className="col-title c-out-title">Outputs</p>
       <div className="col-body c-out">
         <div className="glass">
-          <p className="glass-label glass-label-perturbed">Perturbed cell state</p>
-          <ModalityList side="output" />
+          <p className="glass-label glass-label-perturbed">Intervention</p>
+          <div className="modalities">
+            <div className="modality">
+              <MoleculeIcon />
+              <span>
+                <span className="modality-name">Candidate molecule</span>
+                <span className="modality-note">Designed to close the gap to health</span>
+              </span>
+            </div>
+            <ul className="chips">
+              {INTERVENTION_TYPES.map((type) => (
+                <li key={type} className="chip">{type}</li>
+              ))}
+            </ul>
+          </div>
         </div>
         <div className="glass">
-          <p className="glass-label glass-label-perturbed">Inverse design</p>
-          <div className="modality">
-            <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
-              <g transform="translate(13 13) rotate(-45)">
-                <rect x="-11" y="-5.5" width="22" height="11" rx="5.5" fill="none" stroke={COLOR.perturbed} strokeWidth="1.4" />
-                <path d="M0,-5.5 L-5.5,-5.5 A5.5,5.5 0 0,0 -5.5,5.5 L0,5.5 Z" fill={COLOR.perturbed} />
-              </g>
-            </svg>
-            <span>
-              <span className="modality-name">Candidate molecule</span>
-              <span className="modality-note">Perturbation toward a target state</span>
-            </span>
-          </div>
+          <p className="glass-label glass-label-perturbed">Simulated response</p>
+          <StateList items={MODALITIES} side="health" />
         </div>
       </div>
     </div>
@@ -797,7 +811,6 @@ function ProgramSheet({ programKey, onClose, onNavigate }) {
           )}
 
           <section className="sheet-section">
-            {/* <h3>Figures</h3> */}
             <div className="figures">
               {program.figures.map((fig) => (
                 <figure key={fig.slot} className="figure">
@@ -876,7 +889,7 @@ function ContactModal({ onClose }) {
           <CloseIcon />
         </button>
         <h2 id="contact-title">Talk to us</h2>
-        <p className="modal-sub">Model access, partnerships or a conversation.</p>
+        <p className="modal-sub">Model access, discovery partnerships or a conversation.</p>
         <form className="form" onSubmit={submit}>
           <div className="form-row">
             <label className="field">
@@ -1065,9 +1078,9 @@ function Hero({ onOpen, onContact }) {
       <div className="hero-veil" aria-hidden="true" />
       <div className="wrap hero-inner">
         <div className="hero-copy">
-          <h1 id="hero-title" className="hero-title">Predicting how cells respond, before the experiment.</h1>
+          <h1 id="hero-title" className="hero-title">Discovering the path from disease to health.</h1>
           <p className="hero-lede">
-            World models of the cell that predict its response to any perturbation, and design the one you need.
+            A world model of biology that simulates the diseased cell, finds the intervention that restores it, and designs the molecule. Autonomous discovery, beyond what any experiment has seen.
           </p>
           <div className="hero-actions">
             <a className="button button-solid" href="#platform">See the platform</a>
@@ -1102,7 +1115,7 @@ function Thesis() {
       <div className="wrap">
         <div className="thesis-grid">
           <h2 id="thesis-title" className="thesis-statement">
-            Biologists perform one experiment at a time. We simulate the cell first, so every experiment counts.
+            Drug discovery tests one guess at a time. We start from the healthy state and work backwards to what gets the cell there.
           </h2>
           <div className="media-frame">
             <video src={asset('video.mp4')} autoPlay loop muted playsInline aria-hidden="true" />
@@ -1126,10 +1139,10 @@ function Platform() {
     <section id="platform" className="band dark" aria-labelledby="platform-title">
       <div className="wrap">
         <div className="section-head">
-          <h2 id="platform-title" className="section-title">VirSCell-1<br></br>a world model of the cell</h2>
+          <h2 id="platform-title" className="section-title">A world model of biology</h2>
           <p className="section-intro">
-            Encode a cell, apply a perturbation, predict the outcome.<br></br>
-            Or run it in reverse to design one.
+            Give it a diseased state and a healthy one. It designs the intervention between them,
+            and learns from every experiment that tests it.
           </p>
         </div>
         <ModelDiagram />
@@ -1139,24 +1152,30 @@ function Platform() {
 }
 
 function Evidence() {
+  const gain = SPEAR_BEST.value - SPEAR_BEST.prior;
   return (
     <section id="evidence" className="band" aria-labelledby="evidence-title">
       <div className="wrap">
         <div className="section-head section-head-stacked">
-          <h2 id="evidence-title" className="section-title">State of the art on perturbation response</h2>
+          <h2 id="evidence-title" className="section-title">Built for the unseen</h2>
           <p className="section-intro">
-            SPEAR (NeurIPS 2026) against the best prior method, measured on differentially expressed genes.
+            Discovery happens out of distribution. SPEAR is tested on perturbations and combinations held out of training,
+            against the strongest prior model on each benchmark.
           </p>
         </div>
         <div className="evidence-grid">
           <dl className="facts">
             <div className="fact">
-              <dt>Benchmarks led</dt>
+              <dt>Benchmarks where SPEAR beats the best prior method</dt>
               <dd>{SPEAR_LEADS} of {SPEAR_RESULTS.length}</dd>
             </div>
             <div className="fact">
-              <dt>Largest gain, {SPEAR_BEST.dataset}</dt>
-              <dd>+{(SPEAR_BEST.value - SPEAR_BEST.prior).toFixed(3)}</dd>
+              <dt>Spearman gain on {SPEAR_BEST.dataset}, {SPEAR_BEST.perturbation}</dt>
+              <dd>+{gain.toFixed(3)}</dd>
+            </div>
+            <div className="fact">
+              <dt>Papers at NeurIPS, ISMB and bioRxiv since 2025</dt>
+              <dd>{PAPERS.length}</dd>
             </div>
           </dl>
           <ResultsTable rows={SPEAR_RESULTS} />
@@ -1172,7 +1191,9 @@ function Research({ onOpen, showDevelopment }) {
       <div className="wrap">
         <div className="section-head">
           <h2 id="research-title" className="section-title">Research programs</h2>
-          <p className="section-intro">Each program adds a capability to the platform.</p>
+          <p className="section-intro">
+            Each program is one capability of the world model: observe disease, simulate the response, design the intervention.
+          </p>
         </div>
         <div className="programs">
           {PROGRAM_KEYS.map((key, i) => (
@@ -1229,8 +1250,8 @@ function Closing({ onContact }) {
     <section className="band dark cta" aria-labelledby="cta-title">
       <div className="wrap cta-inner">
         <div>
-          <h2 id="cta-title" className="cta-title">Build the virtual cell with us.</h2>
-          <p className="cta-text">Model access, research partnerships and collaborations.</p>
+          <h2 id="cta-title" className="cta-title">Reverse disease with us.</h2>
+          <p className="cta-text">Model access, discovery partnerships and collaborations.</p>
         </div>
         <button type="button" className="button button-solid button-large" onClick={onContact}>Talk to us</button>
       </div>
