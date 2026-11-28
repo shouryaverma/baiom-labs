@@ -14,7 +14,14 @@ const FLOW = {
   pixelBudget: 3000000,
   frameBudget: 1 / 40,
   sampleFrames: 90,
-  floorShare: 0.5
+  floorShare: 0.5,
+  pointerRadius: 36,
+  bounce: 28,
+  detour: 2.4,
+  clearance: 1.4,
+  immunity: 0.3,
+  rerouteBase: 2.2,
+  rerouteSpread: 1.2
 };
 
 const DISEASE_RGB = [139, 128, 217];
@@ -135,6 +142,8 @@ export function createFlowRenderer(canvas) {
   const kinds = FLOW.sizes.length;
   const steps = FLOW.steps;
   const scale = steps - 1;
+  const reach2 = FLOW.pointerRadius * FLOW.pointerRadius;
+  const clearance2 = (FLOW.pointerRadius * FLOW.clearance) ** 2;
 
   const c0x = new Float32Array(capacity);
   const c1x = new Float32Array(capacity);
@@ -148,6 +157,9 @@ export function createFlowRenderer(canvas) {
   const speed = new Float32Array(capacity);
   const headX = new Float32Array(capacity);
   const headY = new Float32Array(capacity);
+  const tint = new Float32Array(capacity);
+  const immune = new Float32Array(capacity);
+  const mode = new Uint8Array(capacity);
   const size = new Uint8Array(capacity);
   const bucket = new Uint8Array(capacity);
   const order = new Uint16Array(capacity);
@@ -170,12 +182,28 @@ export function createFlowRenderer(canvas) {
   let last = 0;
   let ema = 0;
   let sampled = 0;
+  let pointerX = 0;
+  let pointerY = 0;
+  let pointerOn = false;
 
   for (let i = 0; i < capacity; i += 1) {
     phase[i] = FLOW.start + Math.random() * (FLOW.end - FLOW.start);
     speed[i] = 1 / (5 + Math.random() * 3);
     size[i] = Math.floor(Math.random() * kinds);
   }
+
+  const ease = (u, m) => (u <= 0 ? 0 : u >= 1 ? 1 : m ? u * (2 - u) : u * u * (3 - 2 * u));
+
+  const setPath = (i, x0, y0, x1, y1, x2, y2, x3, y3) => {
+    c0x[i] = x0;
+    c1x[i] = 3 * (x1 - x0);
+    c2x[i] = 3 * (x0 - 2 * x1 + x2);
+    c3x[i] = x3 - x0 + 3 * (x1 - x2);
+    c0y[i] = y0;
+    c1y[i] = 3 * (y1 - y0);
+    c2y[i] = 3 * (y0 - 2 * y1 + y2);
+    c3y[i] = y3 - y0 + 3 * (y1 - y2);
+  };
 
   const pickSource = () => {
     const r = Math.random();
@@ -193,18 +221,76 @@ export function createFlowRenderer(canvas) {
     const x3 = target.x + gaussian() * target.sx;
     const y3 = target.y + gaussian() * target.sy;
     const reach = (x3 - x0) * 0.38;
-    const x1 = x0 + reach;
-    const y1 = y0 + source.bend + gaussian() * layout.jitter;
-    const x2 = x3 - reach;
-    const y2 = y3 + source.bend * 0.35 + gaussian() * layout.jitter;
-    c0x[i] = x0;
-    c1x[i] = 3 * (x1 - x0);
-    c2x[i] = 3 * (x0 - 2 * x1 + x2);
-    c3x[i] = x3 - x0 + 3 * (x1 - x2);
-    c0y[i] = y0;
-    c1y[i] = 3 * (y1 - y0);
-    c2y[i] = 3 * (y0 - 2 * y1 + y2);
-    c3y[i] = y3 - y0 + 3 * (y1 - y2);
+    setPath(
+      i,
+      x0,
+      y0,
+      x0 + reach,
+      y0 + source.bend + gaussian() * layout.jitter,
+      x3 - reach,
+      y3 + source.bend * 0.35 + gaussian() * layout.jitter,
+      x3,
+      y3
+    );
+    mode[i] = 0;
+    tint[i] = 0;
+    immune[i] = 0;
+  };
+
+  const reroute = (i, x, y, k) => {
+    const target = layout.target;
+    const radius = FLOW.pointerRadius;
+
+    let nx = x - pointerX;
+    let ny = y - pointerY;
+    let distance = Math.hypot(nx, ny);
+    if (distance < 1e-3) {
+      const angle = Math.random() * Math.PI * 2;
+      nx = Math.cos(angle);
+      ny = Math.sin(angle);
+      distance = 1;
+    }
+    nx /= distance;
+    ny /= distance;
+
+    let x3 = target.x;
+    let y3 = target.y;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      x3 = target.x + gaussian() * target.sx;
+      y3 = target.y + gaussian() * target.sy;
+      const ox = x3 - pointerX;
+      const oy = y3 - pointerY;
+      if (ox * ox + oy * oy > clearance2) break;
+    }
+
+    let tx = x3 - pointerX;
+    let ty = y3 - pointerY;
+    const span = Math.hypot(tx, ty) || 1;
+    tx /= span;
+    ty /= span;
+    let mx = -ty;
+    let my = tx;
+    if (mx * nx + my * ny < 0) {
+      mx = -mx;
+      my = -my;
+    }
+
+    setPath(
+      i,
+      x,
+      y,
+      x + nx * FLOW.bounce,
+      y + ny * FLOW.bounce,
+      pointerX + mx * radius * FLOW.detour + tx * radius,
+      pointerY + my * radius * FLOW.detour + ty * radius,
+      x3,
+      y3
+    );
+    tint[i] += (1 - tint[i]) * k;
+    mode[i] = 1;
+    phase[i] = 0;
+    speed[i] = 1 / (FLOW.rerouteBase + Math.random() * FLOW.rerouteSpread);
+    immune[i] = FLOW.immunity;
   };
 
   const buildSprites = () => {
@@ -222,19 +308,35 @@ export function createFlowRenderer(canvas) {
 
   const draw = (dt) => {
     if (!layout) return;
+    const hit = pointerOn && dt > 0;
 
     counts.fill(0);
     for (let i = 0; i < active; i += 1) {
       let t = phase[i] + speed[i] * dt;
       if (t > FLOW.end) {
         t = FLOW.start;
+        speed[i] = 1 / (5 + Math.random() * 3);
         spawnPath(i);
       }
       phase[i] = t;
-      const k = t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
-      headX[i] = ((c3x[i] * k + c2x[i]) * k + c1x[i]) * k + c0x[i];
-      headY[i] = ((c3y[i] * k + c2y[i]) * k + c1y[i]) * k + c0y[i];
-      const b = (k * scale + 0.5) | 0;
+      if (immune[i] > 0) immune[i] -= dt;
+
+      let k = ease(t, mode[i]);
+      const x = ((c3x[i] * k + c2x[i]) * k + c1x[i]) * k + c0x[i];
+      const y = ((c3y[i] * k + c2y[i]) * k + c1y[i]) * k + c0y[i];
+
+      if (hit && t > 0 && t < 1 && immune[i] <= 0) {
+        const dx = x - pointerX;
+        const dy = y - pointerY;
+        if (dx * dx + dy * dy < reach2) {
+          reroute(i, x, y, k);
+          k = 0;
+        }
+      }
+
+      headX[i] = x;
+      headY[i] = y;
+      const b = ((tint[i] + (1 - tint[i]) * k) * scale + 0.5) | 0;
       bucket[i] = b;
       counts[b] += 1;
     }
@@ -265,11 +367,11 @@ export function createFlowRenderer(canvas) {
         const i = order[j];
         const t = phase[i];
         if (t <= 0 || t - FLOW.tail >= 1) continue;
+        const m = mode[i];
         moving = true;
         context.moveTo(headX[i], headY[i]);
         for (let s = 0; s < FLOW.tailSteps; s += 1) {
-          const u = t - TAIL_OFFSETS[s];
-          const k = u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
+          const k = ease(t - TAIL_OFFSETS[s], m);
           context.lineTo(
             ((c3x[i] * k + c2x[i]) * k + c1x[i]) * k + c0x[i],
             ((c3y[i] * k + c2y[i]) * k + c1y[i]) * k + c0y[i]
@@ -366,6 +468,10 @@ export function createFlowRenderer(canvas) {
       reduce = Boolean(message.reduce);
       if (layout) draw(0);
       sync();
+    } else if (message.type === 'pointer') {
+      pointerX = message.x;
+      pointerY = message.y;
+      pointerOn = Boolean(message.active);
     }
   };
 

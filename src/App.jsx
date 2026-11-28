@@ -247,6 +247,7 @@ function FlowField({ paused }) {
     const labels = [diseasedRef.current, healthyRef.current];
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const size = { width: 0, height: 0, dpr: 0 };
+    const pointer = { clientX: 0, clientY: 0, on: false, sent: false, frame: 0 };
     let onScreen = true;
     let disposed = false;
     let canvas = null;
@@ -317,6 +318,45 @@ function FlowField({ paused }) {
       send({ type: 'resize', ...size });
     };
 
+    const flushPointer = () => {
+      pointer.frame = 0;
+      const rect = host.getBoundingClientRect();
+      const x = pointer.clientX - rect.left;
+      const y = pointer.clientY - rect.top;
+      const active = pointer.on && x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
+      if (!active && !pointer.sent) return;
+      pointer.sent = active;
+      send({ type: 'pointer', x, y, active });
+    };
+
+    const queuePointer = () => {
+      if (!pointer.frame) pointer.frame = requestAnimationFrame(flushPointer);
+    };
+
+    const onPointerMove = (e) => {
+      pointer.clientX = e.clientX;
+      pointer.clientY = e.clientY;
+      pointer.on = true;
+      queuePointer();
+    };
+
+    const releasePointer = () => {
+      pointer.on = false;
+      queuePointer();
+    };
+
+    const onPointerUp = (e) => {
+      if (e.pointerType !== 'mouse') releasePointer();
+    };
+
+    const onPointerOut = (e) => {
+      if (!e.relatedTarget) releasePointer();
+    };
+
+    const onScroll = () => {
+      if (pointer.on) queuePointer();
+    };
+
     measure();
     if (OFFSCREEN_READY) runWorker();
     else runLocal();
@@ -335,6 +375,13 @@ function FlowField({ paused }) {
     motion.addEventListener('change', onMotion);
     document.addEventListener('visibilitychange', syncRun);
     window.addEventListener('resize', measure, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerdown', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
+    window.addEventListener('pointercancel', releasePointer, { passive: true });
+    window.addEventListener('pointerout', onPointerOut, { passive: true });
+    window.addEventListener('blur', releasePointer);
+    window.addEventListener('scroll', onScroll, { passive: true });
 
     return () => {
       disposed = true;
@@ -344,6 +391,14 @@ function FlowField({ paused }) {
       motion.removeEventListener('change', onMotion);
       document.removeEventListener('visibilitychange', syncRun);
       window.removeEventListener('resize', measure);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerdown', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', releasePointer);
+      window.removeEventListener('pointerout', onPointerOut);
+      window.removeEventListener('blur', releasePointer);
+      window.removeEventListener('scroll', onScroll);
+      cancelAnimationFrame(pointer.frame);
       if (worker) worker.terminate();
       if (local) local.destroy();
       worker = null;
