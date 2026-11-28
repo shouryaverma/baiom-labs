@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createFlowRenderer, flowLayout } from './flowRenderer.js';
 
 const asset = (file) => `${import.meta.env.BASE_URL}${file}`;
 
@@ -11,10 +12,10 @@ const COLOR = {
 };
 
 const SPEAR_RESULTS = [
-  { dataset: 'ComboSciPlex', perturbation: 'Drug combinations, A549', prior: 0.8289, priorModel: 'scDFM', value: 0.8962 },
-  { dataset: 'Norman single holdout', perturbation: 'CRISPRa, K562', prior: 0.6957, priorModel: 'scDFM', value: 0.8119 },
-  { dataset: 'Norman double holdout', perturbation: 'CRISPRa, K562', prior: 0.5676, priorModel: 'scDFM', value: 0.7651 },
-  { dataset: 'Norman additive', perturbation: 'CRISPRa, unseen combinations', prior: 0.5705, priorModel: 'scDFM', value: 0.8665 },
+  { dataset: 'ComboSciPlex', perturbation: 'Drug combinations, A549', prior: 0.8289, priorModel: 'Prior', value: 0.8962 },
+  { dataset: 'Norman single holdout', perturbation: 'CRISPRa, K562', prior: 0.6957, priorModel: 'Prior', value: 0.8119 },
+  { dataset: 'Norman double holdout', perturbation: 'CRISPRa, K562', prior: 0.5676, priorModel: 'Prior', value: 0.7651 },
+  { dataset: 'Norman additive', perturbation: 'CRISPRa, unseen combinations', prior: 0.5705, priorModel: 'Prior', value: 0.8665 },
   { dataset: 'Parse-PBMC', perturbation: 'Cytokines, human PBMC', prior: 0.6071, priorModel: 'STATE', value: 0.6777 }
 ];
 
@@ -226,243 +227,142 @@ function useDialog(onClose) {
   return panelRef;
 }
 
-/* ---------- flow field: diseased population flowing to healthy states ---------- */
+/* ---------- flow field: diseased populations converging on one healthy state ---------- */
 
-const FLOW = {
-  surface: COLOR.ink,
-  label: 'rgba(167, 162, 194, 0.9)',
-  font: '500 13px "Hanken Grotesk", system-ui, sans-serif',
-  start: -0.7,
-  end: 1.7,
-  tail: 0.1,
-  tailSteps: 6,
-  steps: 24,
-  labelTop: 104
-};
+const OFFSCREEN_READY =
+  typeof window !== 'undefined' &&
+  'Worker' in window &&
+  'OffscreenCanvasRenderingContext2D' in window &&
+  'transferControlToOffscreen' in HTMLCanvasElement.prototype;
 
-function flowRamp(alpha) {
-  return Array.from({ length: FLOW.steps }, (_, i) => {
-    const k = i / (FLOW.steps - 1);
-    const r = Math.round(139 + (224 - 139) * k);
-    const g = Math.round(128 + (74 - 128) * k);
-    const b = Math.round(217 + (127 - 217) * k);
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  });
-}
-
-const FLOW_DOTS = flowRamp(0.9);
-const FLOW_TAILS = flowRamp(0.3);
-
-function gaussian() {
-  let u = 0;
-  let v = 0;
-  while (!u) u = Math.random();
-  while (!v) v = Math.random();
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
-}
-
-function pickTarget(targets) {
-  let r = Math.random();
-  for (const target of targets) {
-    r -= target.weight;
-    if (r <= 0) return target;
-  }
-  return targets[targets.length - 1];
-}
-
-function smoothstep(t) {
-  const k = Math.min(Math.max(t, 0), 1);
-  return k * k * (3 - 2 * k);
-}
-
-function bezier(p, e, out) {
-  const u = 1 - e;
-  const a = u * u * u;
-  const b = 3 * u * u * e;
-  const c = 3 * u * e * e;
-  const d = e * e * e;
-  out.x = a * p.x0 + b * p.x1 + c * p.x2 + d * p.x3;
-  out.y = a * p.y0 + b * p.y1 + c * p.y2 + d * p.y3;
-  return out;
-}
-
-function flowLayout(width, height) {
-  const band = height < 420;
-  const source = band
-    ? { x: width * 0.16, y: height * 0.5, sx: width * 0.035, sy: height * 0.1 }
-    : { x: width * 0.64, y: height * 0.5, sx: width * 0.026, sy: height * 0.07 };
-  const targets = band
-    ? [
-        { x: width * 0.8, y: height * 0.26, sx: width * 0.025, sy: height * 0.06, bend: -0.22 * height, weight: 0.4 },
-        { x: width * 0.86, y: height * 0.55, sx: width * 0.022, sy: height * 0.055, bend: -0.04 * height, weight: 0.35 },
-        { x: width * 0.74, y: height * 0.8, sx: width * 0.02, sy: height * 0.045, bend: 0.14 * height, weight: 0.25 }
-      ]
-    : [
-        { x: width * 0.87, y: height * 0.3, sx: width * 0.018, sy: height * 0.045, bend: -0.12 * height, weight: 0.4 },
-        { x: width * 0.91, y: height * 0.55, sx: width * 0.016, sy: height * 0.04, bend: -0.02 * height, weight: 0.35 },
-        { x: width * 0.82, y: height * 0.76, sx: width * 0.016, sy: height * 0.035, bend: 0.09 * height, weight: 0.25 }
-      ];
-  const top = band ? 14 : FLOW.labelTop;
-  return {
-    source,
-    targets,
-    jitter: height * (band ? 0.04 : 0.025),
-    labels: [
-      { text: 'Diseased State', x: source.x, y: Math.min(source.y + source.sy * 2.6 + 16, height - 12) },
-      { text: 'Healthy State', x: targets[0].x, y: Math.max(targets[0].y - targets[0].sy * 2.6 - 16, top) }
-    ]
-  };
-}
-
-function FlowField() {
-  const canvasRef = useRef(null);
+function FlowField({ paused }) {
+  const hostRef = useRef(null);
+  const diseasedRef = useRef(null);
+  const healthyRef = useRef(null);
+  const pausedRef = useRef(paused);
+  const syncRef = useRef(null);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const context = canvas.getContext('2d');
-    if (!context) return undefined;
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    let width = 0;
-    let height = 0;
-    let layout = null;
-    let particles = [];
-    let frame = 0;
-    let last = 0;
+    const host = hostRef.current;
+    const labels = [diseasedRef.current, healthyRef.current];
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const size = { width: 0, height: 0, dpr: 0 };
     let onScreen = true;
-    const buckets = Array.from({ length: FLOW.steps }, () => []);
-    const point = { x: 0, y: 0 };
+    let disposed = false;
+    let canvas = null;
+    let worker = null;
+    let local = null;
 
-    const spawn = (particle, t) => {
-      const target = pickTarget(layout.targets);
-      const x0 = layout.source.x + gaussian() * layout.source.sx;
-      const y0 = layout.source.y + gaussian() * layout.source.sy;
-      const x3 = target.x + gaussian() * target.sx;
-      const y3 = target.y + gaussian() * target.sy;
-      const reach = (x3 - x0) * 0.38;
-      particle.x0 = x0;
-      particle.y0 = y0;
-      particle.x1 = x0 + reach;
-      particle.y1 = y0 + target.bend + gaussian() * layout.jitter;
-      particle.x2 = x3 - reach;
-      particle.y2 = y3 + target.bend * 0.5 + gaussian() * layout.jitter;
-      particle.x3 = x3;
-      particle.y3 = y3;
-      particle.speed = 1 / (5 + Math.random() * 3);
-      particle.radius = 0.9 + Math.random() * 0.9;
-      particle.t = t;
-      return particle;
+    const send = (message) => {
+      if (worker) worker.postMessage(message);
+      else if (local) local.handle(message);
     };
 
-    const draw = (dt) => {
-      context.fillStyle = FLOW.surface;
-      context.fillRect(0, 0, width, height);
-      context.lineWidth = 1;
-      context.lineCap = 'round';
-      context.lineJoin = 'round';
+    const syncRun = () => send({ type: 'run', value: onScreen && !document.hidden && !pausedRef.current });
 
-      buckets.forEach((group) => { group.length = 0; });
-      for (const p of particles) {
-        p.t += p.speed * dt;
-        if (p.t > FLOW.end) spawn(p, FLOW.start);
-        buckets[Math.round(smoothstep(p.t) * (FLOW.steps - 1))].push(p);
+    const replay = () => {
+      send({ type: 'motion', reduce: motion.matches });
+      if (size.width) send({ type: 'resize', ...size });
+      syncRun();
+    };
+
+    const mountCanvas = () => {
+      if (canvas) canvas.remove();
+      canvas = document.createElement('canvas');
+      canvas.className = 'flow-canvas';
+      host.prepend(canvas);
+      return canvas;
+    };
+
+    const runLocal = () => {
+      if (disposed) return;
+      if (worker) {
+        worker.terminate();
+        worker = null;
       }
+      local = createFlowRenderer(mountCanvas());
+      replay();
+    };
 
-      for (let b = 0; b < FLOW.steps; b += 1) {
-        const group = buckets[b];
-        if (!group.length) continue;
-
-        context.beginPath();
-        for (const p of group) {
-          if (p.t <= 0 || p.t - FLOW.tail >= 1) continue;
-          for (let s = 0; s <= FLOW.tailSteps; s += 1) {
-            bezier(p, smoothstep(p.t - (FLOW.tail * s) / FLOW.tailSteps), point);
-            if (s === 0) context.moveTo(point.x, point.y);
-            else context.lineTo(point.x, point.y);
-          }
-        }
-        context.strokeStyle = FLOW_TAILS[b];
-        context.stroke();
-
-        context.beginPath();
-        for (const p of group) {
-          bezier(p, smoothstep(p.t), point);
-          context.moveTo(point.x + p.radius, point.y);
-          context.arc(point.x, point.y, p.radius, 0, Math.PI * 2);
-        }
-        context.fillStyle = FLOW_DOTS[b];
-        context.fill();
+    const runWorker = () => {
+      const surface = mountCanvas();
+      try {
+        const offscreen = surface.transferControlToOffscreen();
+        worker = new Worker(new URL('./flowWorker.js', import.meta.url), { type: 'module' });
+        worker.onmessage = ({ data }) => {
+          if (data.type === 'failed' && worker) runLocal();
+        };
+        worker.onerror = () => {
+          if (worker) runLocal();
+        };
+        worker.postMessage({ type: 'init', canvas: offscreen }, [offscreen]);
+        replay();
+      } catch {
+        runLocal();
       }
-
-      context.font = FLOW.font;
-      context.textAlign = 'center';
-      context.textBaseline = 'middle';
-      context.fillStyle = FLOW.label;
-      layout.labels.forEach((label) => context.fillText(label.text, label.x, label.y));
     };
 
-    const resize = () => {
-      const nextWidth = canvas.clientWidth;
-      const nextHeight = canvas.clientHeight;
-      if (!nextWidth || !nextHeight || (nextWidth === width && nextHeight === height)) return;
-      width = nextWidth;
-      height = nextHeight;
-      const ratio = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(width * ratio);
-      canvas.height = Math.round(height * ratio);
-      context.setTransform(ratio, 0, 0, ratio, 0, 0);
-      layout = flowLayout(width, height);
-      const count = Math.round(Math.min(Math.max((width * height) / 1700, 220), 850));
-      particles = Array.from({ length: count }, () => spawn({}, FLOW.start + Math.random() * (FLOW.end - FLOW.start)));
-      draw(0);
+    const measure = () => {
+      const width = host.clientWidth;
+      const height = host.clientHeight;
+      const dpr = window.devicePixelRatio || 1;
+      if (!width || !height || (width === size.width && height === size.height && dpr === size.dpr)) return;
+      size.width = width;
+      size.height = height;
+      size.dpr = dpr;
+      flowLayout(width, height).labels.forEach((label, i) => {
+        labels[i].style.transform = `translate(${Math.round(label.x)}px, ${Math.round(label.y)}px) translate(-50%, -50%)`;
+        labels[i].style.visibility = 'visible';
+      });
+      send({ type: 'resize', ...size });
     };
 
-    const tick = (now) => {
-      frame = requestAnimationFrame(tick);
-      const dt = last ? Math.min((now - last) / 1000, 0.05) : 0;
-      last = now;
-      draw(dt);
-    };
+    measure();
+    if (OFFSCREEN_READY) runWorker();
+    else runLocal();
+    syncRef.current = syncRun;
 
-    const start = () => {
-      if (reduceMotion || frame || !onScreen || document.hidden || !layout) return;
-      last = 0;
-      frame = requestAnimationFrame(tick);
-    };
-
-    const stop = () => {
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
-    };
-
-    resize();
-    start();
-
-    const sizeObserver = new ResizeObserver(() => {
-      resize();
-      start();
-    });
-    sizeObserver.observe(canvas);
+    const sizeObserver = new ResizeObserver(measure);
+    sizeObserver.observe(host);
 
     const viewObserver = new IntersectionObserver(([entry]) => {
       onScreen = entry.isIntersecting;
-      if (onScreen) start();
-      else stop();
+      syncRun();
     });
-    viewObserver.observe(canvas);
+    viewObserver.observe(host);
 
-    const onVisibility = () => (document.hidden ? stop() : start());
-    document.addEventListener('visibilitychange', onVisibility);
+    const onMotion = () => send({ type: 'motion', reduce: motion.matches });
+    motion.addEventListener('change', onMotion);
+    document.addEventListener('visibilitychange', syncRun);
+    window.addEventListener('resize', measure, { passive: true });
 
     return () => {
-      stop();
+      disposed = true;
+      syncRef.current = null;
       sizeObserver.disconnect();
       viewObserver.disconnect();
-      document.removeEventListener('visibilitychange', onVisibility);
+      motion.removeEventListener('change', onMotion);
+      document.removeEventListener('visibilitychange', syncRun);
+      window.removeEventListener('resize', measure);
+      if (worker) worker.terminate();
+      if (local) local.destroy();
+      worker = null;
+      local = null;
+      if (canvas) canvas.remove();
     };
   }, []);
 
-  return <canvas ref={canvasRef} className="flow-field" aria-hidden="true" />;
+  useEffect(() => {
+    pausedRef.current = paused;
+    if (syncRef.current) syncRef.current();
+  }, [paused]);
+
+  return (
+    <div ref={hostRef} className="flow-field" aria-hidden="true">
+      <span ref={diseasedRef} className="flow-label">Diseased States</span>
+      <span ref={healthyRef} className="flow-label">Healthy State</span>
+    </div>
+  );
 }
 
 /* ---------- icons ---------- */
@@ -1072,7 +972,7 @@ function Navbar({ onContact }) {
 
 /* ---------- page sections ---------- */
 
-function Hero({ onOpen, onContact }) {
+function Hero({ onOpen, onContact, paused }) {
   return (
     <section className="hero dark" id="top" aria-labelledby="hero-title">
       <div className="hero-veil" aria-hidden="true" />
@@ -1087,7 +987,7 @@ function Hero({ onOpen, onContact }) {
             <button type="button" className="button button-quiet" onClick={onContact}>Talk to us</button>
           </div>
         </div>
-        <FlowField />
+        <FlowField paused={paused} />
         <div className="hero-latest">
           <p className="hero-latest-label">Recent work</p>
           <ul className="latest-list">
@@ -1326,7 +1226,7 @@ export default function App({ showDevelopment = true }) {
     <div className="site">
       <Navbar onContact={openContact} />
       <main>
-        <Hero onOpen={openProgram} onContact={openContact} />
+        <Hero onOpen={openProgram} onContact={openContact} paused={Boolean(programKey) || contactOpen} />
         <Thesis />
         <Platform />
         <Evidence />
