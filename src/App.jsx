@@ -4,9 +4,7 @@ import { createFlowRenderer, flowLayout } from './flowRenderer.js';
 const asset = (file) => `${import.meta.env.BASE_URL}${file}`;
 
 const COLOR = {
-  ink: '#1b1530',
   light: '#f1eff8',
-  muted: '#a7a2c2',
   disease: '#8b80d9',
   health: '#e04a7f',
 };
@@ -16,11 +14,12 @@ const SPEAR_RESULTS = [
   { dataset: 'Norman single holdout', perturbation: 'CRISPRa, K562', prior: 0.6957, priorModel: 'Prior', value: 0.8119 },
   { dataset: 'Norman double holdout', perturbation: 'CRISPRa, K562', prior: 0.5676, priorModel: 'Prior', value: 0.7651 },
   { dataset: 'Norman additive', perturbation: 'CRISPRa, unseen combinations', prior: 0.5705, priorModel: 'Prior', value: 0.8665 },
-  { dataset: 'Parse-PBMC', perturbation: 'Cytokines, human PBMC', prior: 0.6071, priorModel: 'STATE', value: 0.6777 }
+  { dataset: 'Parse-PBMC', perturbation: 'Cytokines, human PBMC', prior: 0.6071, priorModel: 'Prior', value: 0.6777 }
 ];
 
 const SPEAR_LEADS = SPEAR_RESULTS.filter((row) => row.value > row.prior).length;
 const SPEAR_BEST = SPEAR_RESULTS.reduce((best, row) => (row.value - row.prior > best.value - best.prior ? row : best));
+const SIGNED = new Intl.NumberFormat('en-US', { signDisplay: 'always', minimumFractionDigits: 3, maximumFractionDigits: 3 });
 
 const PRODUCTS = {
   spear: {
@@ -46,7 +45,7 @@ const PRODUCTS = {
   pertflow: {
     product: 'PertFlow',
     capability: 'Simulate',
-    title: 'Whole-cell response',
+    title: 'Multi-modal whole-cell response',
     description: 'Simulates how a drug changes both the transcriptome and the morphology of a cell, so the model sees the full response, not one readout.',
     venue: 'ISMB 2026',
     url: 'https://www.biorxiv.org/content/10.64898/2026.02.02.703189v3',
@@ -60,7 +59,7 @@ const PRODUCTS = {
   pert2mol: {
     product: 'Pert2Mol',
     capability: 'Design',
-    title: 'Inverse drug design',
+    title: 'Multi-modal inverse drug design',
     description: 'Starts from the cellular response you want and generates the molecule that produces it.',
     venue: 'ISMB 2026',
     url: 'https://www.biorxiv.org/content/10.64898/2026.02.02.703193v1',
@@ -73,7 +72,7 @@ const PRODUCTS = {
   geneflow: {
     product: 'GeneFlow',
     capability: 'Translate',
-    title: 'Expression to histology',
+    title: 'Gene-expression to histolopathology translation',
     description: 'Renders single-cell gene expression as the H&E images pathologists read, linking molecular state to visible disease.',
     venue: 'NeurIPS 2025',
     url: 'https://arxiv.org/abs/2511.00119',
@@ -87,7 +86,7 @@ const PRODUCTS = {
   annotate: {
     product: 'AnnotateAnyCell',
     capability: 'Observe',
-    title: 'Reading disease in tissue',
+    title: 'Labelling and reading disease in tissue',
     description: 'Open-source, cell-level annotation of whole-slide histology, turning diseased tissue into labeled data for the model.',
     venue: 'bioRxiv 2025',
     url: 'https://www.biorxiv.org/content/10.1101/2025.11.02.686114v3',
@@ -177,6 +176,16 @@ const NET_ROWS = [12, 36, 60, 84];
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([tabindex="-1"]):not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+const listenMedia = (query, handler) => {
+  if (query.addEventListener) query.addEventListener('change', handler);
+  else if (query.addListener) query.addListener(handler);
+};
+
+const unlistenMedia = (query, handler) => {
+  if (query.removeEventListener) query.removeEventListener('change', handler);
+  else if (query.removeListener) query.removeListener(handler);
+};
+
 const programFromHash = () => {
   const match = window.location.hash.match(/^#research\/([\w-]+)$/);
   return match && PRODUCTS[match[1]] ? match[1] : null;
@@ -190,12 +199,17 @@ function useDialog(onClose) {
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel) return undefined;
+    const overlay = panel.parentElement;
     const previousFocus = document.activeElement;
     const previousOverflow = document.body.style.overflow;
+    const hidden = overlay && overlay.parentElement
+      ? Array.from(overlay.parentElement.children).filter((node) => node !== overlay && !node.inert)
+      : [];
+    hidden.forEach((node) => { node.inert = true; });
     document.body.style.overflow = 'hidden';
 
     const initial = panel.querySelector('[data-autofocus]') || panel.querySelector(FOCUSABLE);
-    if (initial) initial.focus();
+    if (initial) initial.focus({ preventScroll: true });
 
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
@@ -207,7 +221,10 @@ function useDialog(onClose) {
       if (!items.length) return;
       const first = items[0];
       const last = items[items.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      if (!panel.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -219,23 +236,37 @@ function useDialog(onClose) {
 
     return () => {
       document.removeEventListener('keydown', onKeyDown);
+      hidden.forEach((node) => { node.inert = false; });
       document.body.style.overflow = previousOverflow;
-      if (previousFocus instanceof HTMLElement) previousFocus.focus();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
     };
   }, []);
 
   return panelRef;
 }
-
 /* ---------- flow field: diseased populations converging on one healthy state ---------- */
 
 const OFFSCREEN_READY =
   typeof window !== 'undefined' &&
+  typeof HTMLCanvasElement !== 'undefined' &&
   'Worker' in window &&
   'OffscreenCanvasRenderingContext2D' in window &&
   'transferControlToOffscreen' in HTMLCanvasElement.prototype;
 
-function FlowField({ paused }) {
+const FLOW_WATCH = { first: 5000, next: 2500 };
+
+function copyRight(node) {
+  const range = document.createRange();
+  let right = 0;
+  for (let i = 0; i < node.children.length; i += 1) {
+    range.selectNodeContents(node.children[i]);
+    const rect = range.getBoundingClientRect();
+    if (rect.width) right = Math.max(right, rect.right);
+  }
+  return right;
+}
+
+function FlowField({ paused, clearRef }) {
   const hostRef = useRef(null);
   const diseasedRef = useRef(null);
   const healthyRef = useRef(null);
@@ -246,76 +277,185 @@ function FlowField({ paused }) {
     const host = hostRef.current;
     const labels = [diseasedRef.current, healthyRef.current];
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const size = { width: 0, height: 0, dpr: 0 };
+    const size = { width: 0, height: 0, dpr: 0, band: false, clear: 0 };
     const pointer = { clientX: 0, clientY: 0, on: false, sent: false, frame: 0 };
     let onScreen = true;
     let disposed = false;
     let canvas = null;
+    let transferred = false;
     let worker = null;
     let local = null;
+    let alive = false;
+    let watchdog = 0;
+    let dprQuery = null;
 
-    const send = (message) => {
-      if (worker) worker.postMessage(message);
-      else if (local) local.handle(message);
-    };
+    const live = () => onScreen && !document.hidden && !pausedRef.current && size.width > 0;
 
-    const syncRun = () => send({ type: 'run', value: onScreen && !document.hidden && !pausedRef.current });
+    const sizeMessage = () => ({
+      type: 'resize',
+      width: size.width,
+      height: size.height,
+      dpr: size.dpr,
+      band: size.band,
+      clear: size.clear
+    });
 
-    const replay = () => {
-      send({ type: 'motion', reduce: motion.matches });
-      if (size.width) send({ type: 'resize', ...size });
-      syncRun();
-    };
-
-    const mountCanvas = () => {
-      if (canvas) canvas.remove();
-      canvas = document.createElement('canvas');
-      canvas.className = 'flow-canvas';
-      host.prepend(canvas);
-      return canvas;
-    };
-
-    const runLocal = () => {
-      if (disposed) return;
+    const teardown = () => {
+      clearTimeout(watchdog);
+      watchdog = 0;
       if (worker) {
+        worker.onmessage = null;
+        worker.onerror = null;
         worker.terminate();
         worker = null;
       }
-      local = createFlowRenderer(mountCanvas());
+      if (local) {
+        const renderer = local;
+        local = null;
+        renderer.destroy();
+      }
+      if (canvas) {
+        if (!transferred) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+        canvas.remove();
+        canvas = null;
+      }
+      transferred = false;
+    };
+
+    const send = (message) => {
+      if (worker) {
+        worker.postMessage(message);
+      } else if (local) {
+        try {
+          local.handle(message);
+        } catch {
+          teardown();
+        }
+      }
+    };
+
+    const mountCanvas = () => {
+      const surface = document.createElement('canvas');
+      surface.className = 'flow-canvas';
+      host.prepend(surface);
+      return surface;
+    };
+
+    const expectBeat = (delay) => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        if (worker && live()) startLocal();
+      }, delay);
+    };
+
+    const syncRun = () => {
+      const value = live();
+      send({ type: 'run', value });
+      if (!worker) return;
+      if (value) expectBeat(alive ? FLOW_WATCH.next : FLOW_WATCH.first);
+      else clearTimeout(watchdog);
+    };
+
+    const replay = () => {
+      send({ type: 'motion', reduce: motion.matches });
+      if (size.width) send(sizeMessage());
+      syncRun();
+    };
+
+    const startLocal = () => {
+      teardown();
+      if (disposed) return;
+      canvas = mountCanvas();
+      try {
+        local = createFlowRenderer(canvas, { onFail: teardown });
+      } catch {
+        local = null;
+      }
+      if (!local) {
+        teardown();
+        return;
+      }
       replay();
     };
 
-    const runWorker = () => {
-      const surface = mountCanvas();
+    const startWorker = () => {
+      teardown();
+      if (disposed) return;
+      canvas = mountCanvas();
+      let offscreen = null;
       try {
-        const offscreen = surface.transferControlToOffscreen();
+        offscreen = canvas.transferControlToOffscreen();
+        transferred = true;
         worker = new Worker(new URL('./flowWorker.js', import.meta.url), { type: 'module' });
-        worker.onmessage = ({ data }) => {
-          if (data.type === 'failed' && worker) runLocal();
-        };
-        worker.onerror = () => {
-          if (worker) runLocal();
-        };
-        worker.postMessage({ type: 'init', canvas: offscreen }, [offscreen]);
-        replay();
       } catch {
-        runLocal();
+        startLocal();
+        return;
       }
+      alive = false;
+      worker.onmessage = ({ data }) => {
+        if (data.type === 'beat') {
+          alive = true;
+          if (live()) expectBeat(FLOW_WATCH.next);
+        } else if (data.type === 'failed') {
+          startLocal();
+        }
+      };
+      worker.onerror = (event) => {
+        event.preventDefault();
+        startLocal();
+      };
+      worker.postMessage({ type: 'init', canvas: offscreen }, [offscreen]);
+      replay();
+    };
+
+    const start = () => {
+      if (OFFSCREEN_READY) startWorker();
+      else startLocal();
     };
 
     const measure = () => {
       const width = host.clientWidth;
       const height = host.clientHeight;
+      if (!width || !height) return;
       const dpr = window.devicePixelRatio || 1;
-      if (!width || !height || (width === size.width && height === size.height && dpr === size.dpr)) return;
+      const band = getComputedStyle(host).getPropertyValue('--flow-band').trim() === '1';
+      const copy = clearRef ? clearRef.current : null;
+      const clear = band || !copy
+        ? 0
+        : Math.max(0, Math.round(copyRight(copy) - host.getBoundingClientRect().left));
+      if (
+        width === size.width &&
+        height === size.height &&
+        dpr === size.dpr &&
+        band === size.band &&
+        clear === size.clear
+      ) return;
+      const first = !size.width;
       size.width = width;
       size.height = height;
       size.dpr = dpr;
-      flowLayout(width, height).labels.forEach((label, i) => {
+      size.band = band;
+      size.clear = clear;
+      flowLayout(width, height, band, clear).labels.forEach((label, i) => {
         labels[i].style.transform = `translate(${Math.round(label.x)}px, ${Math.round(label.y)}px) translate(-50%, -50%)`;
         labels[i].style.visibility = 'visible';
       });
-      send({ type: 'resize', ...size });
+      send(sizeMessage());
+      if (first) syncRun();
+    };
+
+    const onDpr = () => {
+      watchDpr();
+      measure();
+    };
+
+    const watchDpr = () => {
+      if (dprQuery) unlistenMedia(dprQuery, onDpr);
+      dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      listenMedia(dprQuery, onDpr);
     };
 
     const flushPointer = () => {
@@ -357,24 +497,37 @@ function FlowField({ paused }) {
       if (pointer.on) queuePointer();
     };
 
+    const onMotion = () => send({ type: 'motion', reduce: motion.matches });
+
+    const onPageShow = (e) => {
+      if (e.persisted) start();
+    };
+
     measure();
-    if (OFFSCREEN_READY) runWorker();
-    else runLocal();
+    start();
     syncRef.current = syncRun;
 
-    const sizeObserver = new ResizeObserver(measure);
-    sizeObserver.observe(host);
+    const sizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    if (sizeObserver) sizeObserver.observe(host);
+    else window.addEventListener('resize', measure, { passive: true });
 
-    const viewObserver = new IntersectionObserver(([entry]) => {
-      onScreen = entry.isIntersecting;
-      syncRun();
-    });
-    viewObserver.observe(host);
+    const viewObserver = typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver((entries) => {
+        onScreen = entries[entries.length - 1].isIntersecting;
+        syncRun();
+      })
+      : null;
+    if (viewObserver) viewObserver.observe(host);
 
-    const onMotion = () => send({ type: 'motion', reduce: motion.matches });
-    motion.addEventListener('change', onMotion);
+    const fonts = document.fonts;
+    const fontEvents = Boolean(fonts && typeof fonts.addEventListener === 'function');
+    if (fonts && fonts.ready) fonts.ready.then(() => { if (!disposed) measure(); });
+    if (fontEvents) fonts.addEventListener('loadingdone', measure);
+
+    watchDpr();
+    listenMedia(motion, onMotion);
     document.addEventListener('visibilitychange', syncRun);
-    window.addEventListener('resize', measure, { passive: true });
+    window.addEventListener('pageshow', onPageShow);
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('pointerdown', onPointerMove, { passive: true });
     window.addEventListener('pointerup', onPointerUp, { passive: true });
@@ -386,11 +539,14 @@ function FlowField({ paused }) {
     return () => {
       disposed = true;
       syncRef.current = null;
-      sizeObserver.disconnect();
-      viewObserver.disconnect();
-      motion.removeEventListener('change', onMotion);
+      if (sizeObserver) sizeObserver.disconnect();
+      else window.removeEventListener('resize', measure);
+      if (viewObserver) viewObserver.disconnect();
+      if (fontEvents) fonts.removeEventListener('loadingdone', measure);
+      if (dprQuery) unlistenMedia(dprQuery, onDpr);
+      unlistenMedia(motion, onMotion);
       document.removeEventListener('visibilitychange', syncRun);
-      window.removeEventListener('resize', measure);
+      window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
@@ -399,13 +555,9 @@ function FlowField({ paused }) {
       window.removeEventListener('blur', releasePointer);
       window.removeEventListener('scroll', onScroll);
       cancelAnimationFrame(pointer.frame);
-      if (worker) worker.terminate();
-      if (local) local.destroy();
-      worker = null;
-      local = null;
-      if (canvas) canvas.remove();
+      teardown();
     };
-  }, []);
+  }, [clearRef]);
 
   useEffect(() => {
     pausedRef.current = paused;
@@ -628,25 +780,25 @@ function ModelDiagram() {
 function ResultsTable({ rows }) {
   return (
     <figure className="results">
-      <table className="results-table">
+      <table className="results-table" role="table">
         <caption className="sr-only">
           Spearman correlation between predicted and measured log fold change on differentially expressed genes, SPEAR against the best prior method on each benchmark.
         </caption>
-        <thead>
-          <tr>
-            <th scope="col">Benchmark</th>
-            <th scope="col">Spearman correlation, DE genes</th>
-            <th scope="col" className="results-gain">Gain</th>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader">Benchmark</th>
+            <th scope="col" role="columnheader">Spearman correlation, DE genes</th>
+            <th scope="col" role="columnheader" className="results-gain">Gain</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {rows.map((row) => (
-            <tr key={row.dataset}>
-              <th scope="row">
+            <tr key={row.dataset} role="row">
+              <th scope="row" role="rowheader">
                 <span className="results-name">{row.dataset}</span>
                 <span className="results-note">{row.perturbation}</span>
               </th>
-              <td className="results-bars">
+              <td className="results-bars" role="cell">
                 <span className="bars">
                   <span className="bar-row" title={`${row.priorModel}: ${row.prior.toFixed(4)}`}>
                     <span className="bar-track">
@@ -666,7 +818,7 @@ function ResultsTable({ rows }) {
                   </span>
                 </span>
               </td>
-              <td className="results-gain">+{(row.value - row.prior).toFixed(3)}</td>
+              <td className="results-gain" role="cell">{SIGNED.format(row.value - row.prior)}</td>
             </tr>
           ))}
         </tbody>
@@ -707,12 +859,18 @@ function ProgramCard({ id, program, featured, onOpen }) {
 
 function ProgramSheet({ programKey, onClose, onNavigate }) {
   const panelRef = useDialog(onClose);
+  const shownRef = useRef(programKey);
   const program = PRODUCTS[programKey];
   const nextKey = PROGRAM_KEYS[(PROGRAM_KEYS.indexOf(programKey) + 1) % PROGRAM_KEYS.length];
   const next = PRODUCTS[nextKey];
 
   useEffect(() => {
-    if (panelRef.current) panelRef.current.scrollTop = 0;
+    const panel = panelRef.current;
+    if (!panel || shownRef.current === programKey) return;
+    shownRef.current = programKey;
+    panel.scrollTop = 0;
+    const heading = panel.querySelector('#sheet-title');
+    if (heading) heading.focus({ preventScroll: true });
   }, [programKey, panelRef]);
 
   return (
@@ -729,7 +887,7 @@ function ProgramSheet({ programKey, onClose, onNavigate }) {
         </div>
         <div className="sheet-body">
           <p className="sheet-capability">{program.capability}</p>
-          <h2 id="sheet-title" className="sheet-name">{program.product}</h2>
+          <h2 id="sheet-title" className="sheet-name" tabIndex={-1}>{program.product}</h2>
           <p className="sheet-subtitle">{program.title}</p>
           <p className="sheet-desc">{program.description}</p>
           <div className="sheet-links">
@@ -770,7 +928,7 @@ function ProgramSheet({ programKey, onClose, onNavigate }) {
               {program.figures.map((fig) => (
                 <figure key={fig.slot} className="figure">
                   <div className="figure-frame">
-                    <img src={asset(fig.slot)} alt={`${program.product} figure`} loading="lazy" />
+                    <img src={asset(fig.slot)} alt="" loading="lazy" />
                   </div>
                   <figcaption>{fig.caption}</figcaption>
                 </figure>
@@ -1028,11 +1186,12 @@ function Navbar({ onContact }) {
 /* ---------- page sections ---------- */
 
 function Hero({ onOpen, onContact, paused }) {
+  const copyRef = useRef(null);
   return (
     <section className="hero dark" id="top" aria-labelledby="hero-title">
       <div className="hero-veil" aria-hidden="true" />
       <div className="wrap hero-inner">
-        <div className="hero-copy">
+        <div className="hero-copy" ref={copyRef}>
           <h1 id="hero-title" className="hero-title">Discovering the path from disease to health.</h1>
           <p className="hero-lede">
             A world model of biology that simulates the diseased cell, finds the intervention that restores it, and designs the molecule. Autonomous discovery, beyond what any experiment has seen.
@@ -1042,7 +1201,7 @@ function Hero({ onOpen, onContact, paused }) {
             <button type="button" className="button button-quiet" onClick={onContact}>Talk to us</button>
           </div>
         </div>
-        <FlowField paused={paused} />
+        <FlowField paused={paused} clearRef={copyRef} />
         <div className="hero-latest">
           <p className="hero-latest-label">Recent work</p>
           <ul className="latest-list">
@@ -1064,6 +1223,59 @@ function Hero({ onOpen, onContact, paused }) {
   );
 }
 
+function LoopVideo({ src }) {
+  const videoRef = useRef(null);
+  const [still, setStill] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  useEffect(() => {
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = () => setStill(motion.matches);
+    listenMedia(motion, onChange);
+    return () => unlistenMedia(motion, onChange);
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return undefined;
+    video.muted = true;
+    if (still) {
+      video.pause();
+      return undefined;
+    }
+    const play = () => {
+      const pending = video.play();
+      if (pending && pending.catch) pending.catch(() => {});
+    };
+    if (typeof IntersectionObserver !== 'function') {
+      play();
+      return () => video.pause();
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) play();
+      else video.pause();
+    }, { rootMargin: '200px 0px' });
+    observer.observe(video);
+    return () => {
+      observer.disconnect();
+      video.pause();
+    };
+  }, [still]);
+
+  return (
+    <video
+      ref={videoRef}
+      src={src}
+      muted
+      loop
+      playsInline
+      preload="metadata"
+      controls={still}
+      aria-hidden={still ? undefined : true}
+      tabIndex={still ? undefined : -1}
+    />
+  );
+}
+
 function Thesis() {
   return (
     <section className="band" aria-labelledby="thesis-title">
@@ -1073,7 +1285,7 @@ function Thesis() {
             Drug discovery tests one guess at a time. We start from the healthy state and work backwards to what gets the cell there.
           </h2>
           <div className="media-frame">
-            <video src={asset('video.mp4')} autoPlay loop muted playsInline aria-hidden="true" />
+            <LoopVideo src={asset('video.mp4')} />
           </div>
         </div>
         <div className="principles">
@@ -1114,8 +1326,8 @@ function Evidence() {
         <div className="section-head section-head-stacked">
           <h2 id="evidence-title" className="section-title">Built for the unseen</h2>
           <p className="section-intro">
-            Discovery happens out of distribution. SPEAR is tested on perturbations and combinations held out of training,
-            against the strongest prior model on each benchmark.
+            Discovery happens out of distribution. SPEAR is tested on perturbations & combinations held out of training,
+            against the strongest prior models.
           </p>
         </div>
         <div className="evidence-grid">
@@ -1126,10 +1338,10 @@ function Evidence() {
             </div>
             <div className="fact">
               <dt>Spearman gain on {SPEAR_BEST.dataset}, {SPEAR_BEST.perturbation}</dt>
-              <dd>+{gain.toFixed(3)}</dd>
+              <dd>{SIGNED.format(gain)}</dd>
             </div>
             <div className="fact">
-              <dt>Papers at NeurIPS, ISMB and bioRxiv since 2025</dt>
+              <dt>Papers at top venues since 2025</dt>
               <dd>{PAPERS.length}</dd>
             </div>
           </dl>

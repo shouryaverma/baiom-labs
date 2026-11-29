@@ -7,14 +7,22 @@ const FLOW = {
   steps: 16,
   sizes: [0.95, 1.3, 1.7],
   labelTop: 104,
+  labelGap: 16,
+  labelBottom: 12,
   maxCount: 850,
   minCount: 220,
   density: 1700,
   maxRatio: 2,
   pixelBudget: 3000000,
   frameBudget: 1 / 40,
+  vsyncSlack: 1.25,
   sampleFrames: 90,
+  warmupFrames: 45,
   floorShare: 0.5,
+  beatInterval: 500,
+  reducedPace: 0.3,
+  travelBase: 5,
+  travelSpread: 3,
   pointerRadius: 36,
   bounce: 28,
   detour: 2.4,
@@ -24,6 +32,7 @@ const FLOW = {
   rerouteSpread: 1.2
 };
 
+const TAU = Math.PI * 2;
 const DISEASE_RGB = [139, 128, 217];
 const HEALTH_RGB = [224, 74, 127];
 
@@ -39,16 +48,25 @@ const DOT_COLORS = ramp(0.9);
 const TAIL_COLORS = ramp(0.3);
 const TAIL_OFFSETS = Float32Array.from({ length: FLOW.tailSteps }, (_, s) => (FLOW.tail * (s + 1)) / FLOW.tailSteps);
 
+/*
+  x of sources and target is a share of the free span to the right of the hero copy.
+  floor: the span never starts left of this share of the width.
+  gap: px kept between the copy and the span.
+  span: the span is never narrower than this share of the width.
+*/
 const LAYOUT = {
   wide: {
     sources: [
-      { x: 0.64, y: 0.28, sx: 0.018, sy: 0.045, bend: -0.06, weight: 0.3 },
-      { x: 0.6, y: 0.52, sx: 0.02, sy: 0.05, bend: 0, weight: 0.4 },
-      { x: 0.66, y: 0.76, sx: 0.017, sy: 0.04, bend: 0.06, weight: 0.3 }
+      { x: 0.14, y: 0.28, sx: 0.018, sy: 0.045, bend: -0.06, weight: 0.3 },
+      { x: 0.08, y: 0.52, sx: 0.02, sy: 0.05, bend: 0, weight: 0.4 },
+      { x: 0.18, y: 0.76, sx: 0.017, sy: 0.04, bend: 0.06, weight: 0.3 }
     ],
-    target: { x: 0.9, y: 0.5, sx: 0.014, sy: 0.04 },
+    target: { x: 0.8, y: 0.5, sx: 0.014, sy: 0.04 },
     jitter: 0.025,
-    top: FLOW.labelTop
+    top: FLOW.labelTop,
+    floor: 0.5,
+    gap: 48,
+    span: 0.32
   },
   band: {
     sources: [
@@ -58,14 +76,19 @@ const LAYOUT = {
     ],
     target: { x: 0.85, y: 0.5, sx: 0.022, sy: 0.07 },
     jitter: 0.04,
-    top: 14
+    top: 14,
+    floor: 0,
+    gap: 0,
+    span: 1
   }
 };
 
-export function flowLayout(width, height) {
-  const spec = height < 420 ? LAYOUT.band : LAYOUT.wide;
+export function flowLayout(width, height, band, clear = 0) {
+  const spec = band ? LAYOUT.band : LAYOUT.wide;
+  const left = Math.min(Math.max(clear + spec.gap, width * spec.floor), width * (1 - spec.span));
+  const span = width - left;
   const sources = spec.sources.map((s) => ({
-    x: s.x * width,
+    x: left + s.x * span,
     y: s.y * height,
     sx: s.sx * width,
     sy: s.sy * height,
@@ -73,7 +96,7 @@ export function flowLayout(width, height) {
     weight: s.weight
   }));
   const target = {
-    x: spec.target.x * width,
+    x: left + spec.target.x * span,
     y: spec.target.y * height,
     sx: spec.target.sx * width,
     sy: spec.target.sy * height
@@ -84,8 +107,8 @@ export function flowLayout(width, height) {
     target,
     jitter: spec.jitter * height,
     labels: [
-      { x: lead.x, y: Math.max(lead.y - lead.sy * 2.6 - 16, spec.top) },
-      { x: target.x, y: Math.min(target.y + target.sy * 2.6 + 16, height - 12) }
+      { x: lead.x, y: Math.max(lead.y - lead.sy * 2.6 - FLOW.labelGap, spec.top) },
+      { x: target.x, y: Math.min(target.y + target.sy * 2.6 + FLOW.labelGap, height - FLOW.labelBottom) }
     ]
   };
 }
@@ -106,28 +129,7 @@ function gaussian() {
   return m * Math.cos(2 * Math.PI * v);
 }
 
-function makeSprite(diameter, radius, color) {
-  let surface = null;
-  let g = null;
-  if (typeof OffscreenCanvas === 'function') {
-    surface = new OffscreenCanvas(diameter, diameter);
-    g = surface.getContext('2d');
-  }
-  if (!g && typeof document !== 'undefined') {
-    surface = document.createElement('canvas');
-    surface.width = diameter;
-    surface.height = diameter;
-    g = surface.getContext('2d');
-  }
-  if (!g) throw new Error('sprite context unavailable');
-  g.fillStyle = color;
-  g.beginPath();
-  g.arc(diameter / 2, diameter / 2, radius, 0, Math.PI * 2);
-  g.fill();
-  return surface;
-}
-
-export function createFlowRenderer(canvas) {
+export function createFlowRenderer(canvas, { onBeat = null, onFail = null } = {}) {
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) return null;
 
@@ -137,9 +139,11 @@ export function createFlowRenderer(canvas) {
   const unschedule = typeof globalThis.cancelAnimationFrame === 'function'
     ? (id) => globalThis.cancelAnimationFrame(id)
     : (id) => clearTimeout(id);
+  const isLost = typeof context.isContextLost === 'function'
+    ? () => context.isContextLost()
+    : () => false;
 
   const capacity = FLOW.maxCount;
-  const kinds = FLOW.sizes.length;
   const steps = FLOW.steps;
   const scale = steps - 1;
   const reach2 = FLOW.pointerRadius * FLOW.pointerRadius;
@@ -159,18 +163,17 @@ export function createFlowRenderer(canvas) {
   const headY = new Float32Array(capacity);
   const tint = new Float32Array(capacity);
   const immune = new Float32Array(capacity);
+  const radius = new Float32Array(capacity);
   const mode = new Uint8Array(capacity);
-  const size = new Uint8Array(capacity);
   const bucket = new Uint8Array(capacity);
   const order = new Uint16Array(capacity);
   const counts = new Uint16Array(steps);
   const ends = new Uint16Array(steps);
-  const extent = new Float32Array(kinds);
-  const half = new Float32Array(kinds);
 
-  let sprites = [];
   let weights = new Float32Array(0);
   let layout = null;
+  let band = false;
+  let clear = 0;
   let width = 0;
   let height = 0;
   let ratio = 0;
@@ -178,18 +181,24 @@ export function createFlowRenderer(canvas) {
   let floor = 0;
   let running = false;
   let reduce = false;
+  let failed = false;
   let frame = 0;
   let last = 0;
   let ema = 0;
+  let vsync = 0;
   let sampled = 0;
+  let warm = 0;
+  let lastBeat = -Infinity;
   let pointerX = 0;
   let pointerY = 0;
   let pointerOn = false;
 
+  const travel = () => 1 / (FLOW.travelBase + Math.random() * FLOW.travelSpread);
+
   for (let i = 0; i < capacity; i += 1) {
     phase[i] = FLOW.start + Math.random() * (FLOW.end - FLOW.start);
-    speed[i] = 1 / (5 + Math.random() * 3);
-    size[i] = Math.floor(Math.random() * kinds);
+    speed[i] = travel();
+    radius[i] = FLOW.sizes[Math.floor(Math.random() * FLOW.sizes.length)];
   }
 
   const ease = (u, m) => (u <= 0 ? 0 : u >= 1 ? 1 : m ? u * (2 - u) : u * u * (3 - 2 * u));
@@ -239,13 +248,13 @@ export function createFlowRenderer(canvas) {
 
   const reroute = (i, x, y, k) => {
     const target = layout.target;
-    const radius = FLOW.pointerRadius;
+    const reach = FLOW.pointerRadius;
 
     let nx = x - pointerX;
     let ny = y - pointerY;
     let distance = Math.hypot(nx, ny);
     if (distance < 1e-3) {
-      const angle = Math.random() * Math.PI * 2;
+      const angle = Math.random() * TAU;
       nx = Math.cos(angle);
       ny = Math.sin(angle);
       distance = 1;
@@ -281,8 +290,8 @@ export function createFlowRenderer(canvas) {
       y,
       x + nx * FLOW.bounce,
       y + ny * FLOW.bounce,
-      pointerX + mx * radius * FLOW.detour + tx * radius,
-      pointerY + my * radius * FLOW.detour + ty * radius,
+      pointerX + mx * reach * FLOW.detour + tx * reach,
+      pointerY + my * reach * FLOW.detour + ty * reach,
       x3,
       y3
     );
@@ -293,33 +302,45 @@ export function createFlowRenderer(canvas) {
     immune[i] = FLOW.immunity;
   };
 
-  const buildSprites = () => {
-    sprites = new Array(steps * kinds);
-    for (let k = 0; k < kinds; k += 1) {
-      const radius = FLOW.sizes[k] * ratio;
-      const diameter = Math.ceil(radius * 2) + 2;
-      extent[k] = diameter / ratio;
-      half[k] = extent[k] / 2;
-      for (let b = 0; b < steps; b += 1) {
-        sprites[b * kinds + k] = makeSprite(diameter, radius, DOT_COLORS[b]);
-      }
+  const remap = (previous, next, previousHeight, nextHeight) => {
+    const from = previous.target.x - previous.sources[0].x;
+    const bx = Math.abs(from) > 1e-3 ? (next.target.x - next.sources[0].x) / from : 1;
+    const ax = next.sources[0].x - previous.sources[0].x * bx;
+    const by = previousHeight ? nextHeight / previousHeight : 1;
+    for (let i = 0; i < capacity; i += 1) {
+      c0x[i] = ax + c0x[i] * bx;
+      c1x[i] *= bx;
+      c2x[i] *= bx;
+      c3x[i] *= bx;
+      c0y[i] *= by;
+      c1y[i] *= by;
+      c2y[i] *= by;
+      c3y[i] *= by;
     }
   };
 
+  const applyState = () => {
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.lineWidth = 1;
+    context.lineCap = 'butt';
+    context.lineJoin = 'bevel';
+  };
+
   const draw = (dt) => {
-    if (!layout) return;
-    const hit = pointerOn && dt > 0;
+    if (!layout || isLost()) return;
+    const step = reduce ? dt * FLOW.reducedPace : dt;
+    const hit = pointerOn && !reduce && step > 0;
 
     counts.fill(0);
     for (let i = 0; i < active; i += 1) {
-      let t = phase[i] + speed[i] * dt;
+      let t = phase[i] + speed[i] * step;
       if (t > FLOW.end) {
         t = FLOW.start;
-        speed[i] = 1 / (5 + Math.random() * 3);
+        speed[i] = travel();
         spawnPath(i);
       }
       phase[i] = t;
-      if (immune[i] > 0) immune[i] -= dt;
+      if (immune[i] > 0) immune[i] -= step;
 
       let k = ease(t, mode[i]);
       const x = ((c3x[i] * k + c2x[i]) * k + c1x[i]) * k + c0x[i];
@@ -361,14 +382,14 @@ export function createFlowRenderer(canvas) {
       const end = ends[b];
       const begin = end - n;
 
-      let moving = false;
+      let trails = false;
       context.beginPath();
       for (let j = begin; j < end; j += 1) {
         const i = order[j];
         const t = phase[i];
         if (t <= 0 || t - FLOW.tail >= 1) continue;
         const m = mode[i];
-        moving = true;
+        trails = true;
         context.moveTo(headX[i], headY[i]);
         for (let s = 0; s < FLOW.tailSteps; s += 1) {
           const k = ease(t - TAIL_OFFSETS[s], m);
@@ -378,67 +399,108 @@ export function createFlowRenderer(canvas) {
           );
         }
       }
-      if (moving) {
+      if (trails) {
         context.strokeStyle = TAIL_COLORS[b];
         context.stroke();
       }
 
-      const base = b * kinds;
+      context.beginPath();
       for (let j = begin; j < end; j += 1) {
         const i = order[j];
-        const k = size[i];
-        context.drawImage(sprites[base + k], headX[i] - half[k], headY[i] - half[k], extent[k], extent[k]);
+        const x = headX[i];
+        const y = headY[i];
+        const r = radius[i];
+        context.moveTo(x + r, y);
+        context.arc(x, y, r, 0, TAU);
       }
+      context.fillStyle = DOT_COLORS[b];
+      context.fill();
     }
   };
 
   const adapt = (interval) => {
     if (!interval || interval > 0.25) return;
+    if (warm < FLOW.warmupFrames) {
+      warm += 1;
+      return;
+    }
+    vsync = vsync ? Math.min(vsync, interval) : interval;
     ema = ema ? ema * 0.9 + interval * 0.1 : interval;
     sampled += 1;
     if (sampled < FLOW.sampleFrames) return;
     sampled = 0;
-    if (ema > FLOW.frameBudget && active > floor) active = Math.max(floor, Math.round(active * 0.8));
+    const budget = Math.max(FLOW.frameBudget, vsync * FLOW.vsyncSlack);
+    if (active > floor && ema > budget) active = Math.max(floor, Math.round(active * 0.8));
   };
 
-  const tick = (now) => {
+  const stop = () => {
+    if (frame) unschedule(frame);
+    frame = 0;
+  };
+
+  const fail = (error) => {
+    failed = true;
+    running = false;
+    stop();
+    if (onFail) onFail(error);
+  };
+
+  const tick = (time) => {
     frame = schedule(tick);
-    const interval = last ? (now - last) / 1000 : 0;
-    last = now;
-    draw(Math.min(interval, 0.05));
+    const interval = last ? (time - last) / 1000 : 0;
+    last = time;
+    try {
+      draw(Math.min(interval, 0.05));
+    } catch (error) {
+      fail(error);
+      return;
+    }
     adapt(interval);
-  };
-
-  const sync = () => {
-    const live = running && !reduce && layout !== null;
-    if (live && !frame) {
-      last = 0;
-      frame = schedule(tick);
-    } else if (!live && frame) {
-      unschedule(frame);
-      frame = 0;
+    if (onBeat && time - lastBeat >= FLOW.beatInterval) {
+      lastBeat = time;
+      onBeat();
     }
   };
 
-  const resize = (nextWidth, nextHeight, dpr) => {
+  const sync = () => {
+    const live = running && !failed && layout !== null;
+    if (live && !frame) {
+      last = 0;
+      warm = 0;
+      lastBeat = -Infinity;
+      frame = schedule(tick);
+    } else if (!live && frame) {
+      stop();
+    }
+  };
+
+  const resize = (message) => {
+    const nextWidth = message.width;
+    const nextHeight = message.height;
     if (!nextWidth || !nextHeight) return;
+    const nextBand = Boolean(message.band);
+    const nextClear = message.clear || 0;
     const budget = Math.max(1, Math.sqrt(FLOW.pixelBudget / (nextWidth * nextHeight)));
-    const nextRatio = Math.min(dpr || 1, FLOW.maxRatio, budget);
-    if (nextWidth === width && nextHeight === height && nextRatio === ratio) return;
-    const ratioChanged = nextRatio !== ratio;
+    const nextRatio = Math.min(message.dpr || 1, FLOW.maxRatio, budget);
+    if (
+      nextWidth === width &&
+      nextHeight === height &&
+      nextRatio === ratio &&
+      nextBand === band &&
+      nextClear === clear
+    ) return;
+
+    const previous = layout;
+    const previousHeight = height;
+    const keep = previous !== null && nextBand === band;
+
     width = nextWidth;
     height = nextHeight;
     ratio = nextRatio;
+    band = nextBand;
+    clear = nextClear;
+    layout = flowLayout(width, height, band, clear);
 
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.lineWidth = 1;
-    context.lineCap = 'butt';
-    context.lineJoin = 'bevel';
-    if (ratioChanged) buildSprites();
-
-    layout = flowLayout(width, height);
     weights = new Float32Array(layout.sources.length);
     let total = 0;
     layout.sources.forEach((source, s) => {
@@ -447,37 +509,66 @@ export function createFlowRenderer(canvas) {
     });
     for (let s = 0; s < weights.length; s += 1) weights[s] /= total;
 
+    const pixelWidth = Math.max(1, Math.round(width * ratio));
+    const pixelHeight = Math.max(1, Math.round(height * ratio));
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+    applyState();
+
+    if (keep) remap(previous, layout, previousHeight, height);
+    else for (let i = 0; i < capacity; i += 1) spawnPath(i);
+
     const count = Math.round(Math.min(Math.max((width * height) / FLOW.density, FLOW.minCount), FLOW.maxCount));
     active = count;
     floor = Math.round(count * FLOW.floorShare);
     ema = 0;
+    vsync = 0;
     sampled = 0;
-    for (let i = 0; i < capacity; i += 1) spawnPath(i);
+    warm = 0;
 
     draw(0);
     sync();
   };
 
+  const onRestored = () => {
+    applyState();
+    try {
+      draw(0);
+    } catch (error) {
+      fail(error);
+    }
+  };
+
+  const listens = typeof canvas.addEventListener === 'function';
+  if (listens) canvas.addEventListener('contextrestored', onRestored);
+
   const handle = (message) => {
-    if (message.type === 'resize') {
-      resize(message.width, message.height, message.dpr);
-    } else if (message.type === 'run') {
-      running = Boolean(message.value);
-      sync();
-    } else if (message.type === 'motion') {
-      reduce = Boolean(message.reduce);
-      if (layout) draw(0);
-      sync();
-    } else if (message.type === 'pointer') {
-      pointerX = message.x;
-      pointerY = message.y;
-      pointerOn = Boolean(message.active);
+    if (failed) return;
+    switch (message.type) {
+      case 'resize':
+        resize(message);
+        break;
+      case 'run':
+        running = Boolean(message.value);
+        sync();
+        break;
+      case 'motion':
+        reduce = Boolean(message.reduce);
+        break;
+      case 'pointer':
+        pointerX = message.x;
+        pointerY = message.y;
+        pointerOn = Boolean(message.active);
+        break;
+      default:
+        break;
     }
   };
 
   const destroy = () => {
     running = false;
-    sync();
+    stop();
+    if (listens) canvas.removeEventListener('contextrestored', onRestored);
   };
 
   return { handle, destroy };

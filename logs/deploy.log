@@ -1,17 +1,8 @@
 
-> baiom-labs@1.0.0 deploy
-> vite build && gh-pages -d dist
+> baiom-labs@1.0.0 predeploy
+> npm run build
 
-vite v7.3.1 building client environment for production...
-transforming...
-Browserslist: browsers data (caniuse-lite) is 10 months old. Please run:
-  npx update-browserslist-db@latest
-  Why you should do it regularly: https://github.com/browserslist/update-db#readme
-✓ 27 modules transformed.
-rendering chunks...
-computing gzip size...
-dist/index.html                   0.42 kB │ gzip:  0.28 kB
-dist/assets/index-CTTgxvdI.css   23.52 kB │ gzip:  5.66 kB
-dist/assets/index-XMGL9Vrf.js   177.08 kB │ gzip: 56.81 kB
-✓ built in 522ms
-Published
+
+> baiom-labs@1.0.0 build
+> vite build
+
